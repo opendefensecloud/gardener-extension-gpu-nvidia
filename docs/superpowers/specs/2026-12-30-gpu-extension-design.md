@@ -132,7 +132,7 @@ If the extension is removed from a living shoot, the resource manager loses our 
 
 Gardener's resource manager doesn't check who owns an object. It would overwrite a tenant's installation and later delete it. So before the first write we look for objects that don't carry our origin annotation:
 
-- any `ClusterPolicy`
+- any `ClusterPolicy` or `GPUCluster`, because the operator refuses to run both kinds in one cluster
 - a Deployment in any namespace with the label `app.kubernetes.io/component=gpu-operator` or `app.kubernetes.io/name=node-feature-discovery`
 - any of the 8 CRDs, including ones left behind by an earlier uninstall
 - the namespace `gpu-operator` *(author's call)*, because we would otherwise take over a tenant's namespace and later delete it
