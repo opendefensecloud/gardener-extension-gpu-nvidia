@@ -10,6 +10,7 @@ import (
 	_ "embed"
 	"fmt"
 	"slices"
+	"sync"
 
 	utilversion "k8s.io/apimachinery/pkg/util/version"
 	"sigs.k8s.io/yaml"
@@ -18,14 +19,15 @@ import (
 //go:embed versions.yaml
 var embedded []byte
 
-// list is the embedded list. The unit tests ensure that it can be parsed.
-var list = func() List {
+// list returns the embedded list. The unit tests ensure that it can be parsed. It isn't parsed at the start, because the
+// generator imports this package and has to report a typo in the file.
+var list = sync.OnceValue(func() List {
 	l, err := Parse(embedded)
 	if err != nil {
 		panic(err)
 	}
 	return l
-}()
+})
 
 // List is the content of versions.yaml.
 type List struct {
@@ -71,18 +73,18 @@ func components(v Version) []uint {
 
 // Installer returns the release of the Garden Linux NVIDIA installer.
 func Installer() string {
-	return list.Installer
+	return list().Installer
 }
 
 // Driver returns the branch of the NVIDIA driver.
 func Driver() string {
-	return list.Driver
+	return list().Driver
 }
 
 // Supported returns the Garden Linux versions that have a driver image, newest first.
 func Supported() []string {
-	versions := make([]string, 0, len(list.Versions))
-	for _, v := range list.Versions {
+	versions := make([]string, 0, len(list().Versions))
+	for _, v := range list().Versions {
 		versions = append(versions, v.OS)
 	}
 	return versions
@@ -90,5 +92,5 @@ func Supported() []string {
 
 // Listed says whether a Garden Linux version has a driver image.
 func Listed(version string) bool {
-	return slices.ContainsFunc(list.Versions, func(v Version) bool { return v.OS == version })
+	return slices.ContainsFunc(list().Versions, func(v Version) bool { return v.OS == version })
 }

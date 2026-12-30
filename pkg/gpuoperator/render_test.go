@@ -6,7 +6,6 @@ package gpuoperator_test
 import (
 	"bytes"
 	"crypto/sha256"
-	_ "embed"
 	"encoding/hex"
 	"flag"
 	"io"
@@ -30,9 +29,6 @@ import (
 // after an update, not from the file.
 const archiveSHA256 = "506898724dc23aa55bbc9cbe6f3e28d413c20867e76715e726b6fff6ef13d4c7"
 
-//go:embed gpu-operator-v26.7.3.tgz
-var archive []byte
-
 var update = flag.Bool("update", false, "rewrite testdata/golden.yaml")
 
 var systemTolerations = []corev1.Toleration{
@@ -43,7 +39,7 @@ var systemTolerations = []corev1.Toleration{
 
 var _ = Describe("the chart archive", func() {
 	It("is the one that NVIDIA published", func() {
-		sum := sha256.Sum256(archive)
+		sum := sha256.Sum256(gpuoperator.Archive)
 		Expect(hex.EncodeToString(sum[:])).To(Equal(archiveSHA256))
 	})
 })
@@ -75,6 +71,12 @@ var _ = Describe("Objects", func() {
 	})
 
 	DescribeTable("renders the same for every supported Kubernetes version", func(version string) {
+		goldenFile := filepath.Join("testdata", "golden.yaml")
+		if *update {
+			// Always from the same version, so that the comparison below still finds differences between them.
+			Expect(os.WriteFile(goldenFile, []byte(toYAML(objects)), 0o644)).To(Succeed())
+		}
+
 		cfg.KubernetesVersion = version
 		objects := render(cfg)
 
@@ -98,10 +100,6 @@ var _ = Describe("Objects", func() {
 			Expect(toYAML(render(cfg))).To(Equal(rendered))
 		}
 
-		goldenFile := filepath.Join("testdata", "golden.yaml")
-		if *update {
-			Expect(os.WriteFile(goldenFile, []byte(rendered), 0o644)).To(Succeed())
-		}
 		golden, err := os.ReadFile(goldenFile)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rendered).To(Equal(string(golden)), "run \"go test ./pkg/gpuoperator -update\" and check the diff")

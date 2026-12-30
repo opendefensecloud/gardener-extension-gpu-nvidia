@@ -13,8 +13,10 @@ import (
 
 	extensionscontroller "github.com/gardener/gardener/extensions/pkg/controller"
 	gardencorev1beta1 "github.com/gardener/gardener/pkg/apis/core/v1beta1"
+	v1beta1constants "github.com/gardener/gardener/pkg/apis/core/v1beta1/constants"
 	operatorv1alpha1 "github.com/gardener/gardener/pkg/apis/operator/v1alpha1"
 	"github.com/gardener/gardener/pkg/client/kubernetes"
+	"github.com/gardener/gardener/pkg/extensions"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/cobra"
@@ -203,6 +205,52 @@ var _ = Describe("The chart", func() {
 	})
 
 	Describe("the access rights", func() {
+		It("are exactly what the extension needs", func() {
+			// target is a resource with its API group in front. Without a name, it stands for all objects.
+			type target struct{ resource, name string }
+			verbs := func(rules []rbacv1.PolicyRule) map[target][]string {
+				found := map[target][]string{}
+				for _, rule := range rules {
+					names := rule.ResourceNames
+					if len(names) == 0 {
+						names = []string{""}
+					}
+					for _, group := range rule.APIGroups {
+						for _, resource := range rule.Resources {
+							for _, name := range names {
+								key := target{group + "/" + resource, name}
+								found[key] = append(found[key], rule.Verbs...)
+								slices.Sort(found[key])
+							}
+						}
+					}
+				}
+				return found
+			}
+
+			objects := mustRender(nil)
+			Expect(verbs(find[*rbacv1.ClusterRole](objects).Rules)).To(Equal(map[target][]string{
+				{"extensions.gardener.cloud/clusters", ""}:                               {"list", "watch"},
+				{"extensions.gardener.cloud/extensions", ""}:                             {"list", "watch"},
+				{"extensions.gardener.cloud/extensions", constants.ExtensionType}:        {"patch"},
+				{"extensions.gardener.cloud/extensions/status", constants.ExtensionType}: {"patch", "update"},
+				{"/namespaces", ""}: {"list", "watch"},
+				{"resources.gardener.cloud/managedresources", ""}:                            {"create"},
+				{"resources.gardener.cloud/managedresources", constants.ManagedResourceName}: {"delete", "get", "patch", "update"},
+				{"/secrets", ""}: {"create", "delete", "get", "patch", "update"},
+				{"apps/deployments", v1beta1constants.DeploymentNameGardenerResourceManager}:            {"get"},
+				{"admissionregistration.k8s.io/mutatingwebhookconfigurations", ""}:                      {"create"},
+				{"admissionregistration.k8s.io/mutatingwebhookconfigurations", constants.ExtensionName}: {"get", "patch"},
+			}))
+			Expect(verbs(find[*rbacv1.Role](objects).Rules)).To(Equal(map[target][]string{
+				{"/secrets", ""}:                   {"create", "delete", "get", "list", "patch"},
+				{"/events", ""}:                    {"create", "patch"},
+				{"coordination.k8s.io/leases", ""}: {"create"},
+				{"coordination.k8s.io/leases", constants.ExtensionName + "-leader-election"}: {"get", "update"},
+				{"coordination.k8s.io/leases", extensions.HeartBeatResourceName}:             {"get", "patch"},
+			}))
+		})
+
 		It("have no wildcards", func() {
 			objects := mustRender(nil)
 			for _, rule := range slices.Concat(find[*rbacv1.ClusterRole](objects).Rules, find[*rbacv1.Role](objects).Rules) {

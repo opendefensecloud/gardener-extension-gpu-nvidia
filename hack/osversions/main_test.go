@@ -7,10 +7,12 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -286,6 +288,29 @@ versions:
 				ContainSubstring("502"),
 			)))
 		})
+	})
+
+	// The generator embeds the file that it reads, so a typo is in both.
+	It("reports a typo in the file instead of crashing", func(ctx SpecContext) {
+		dir := GinkgoT().TempDir()
+		broken := filepath.Join(dir, listFile)
+		Expect(os.MkdirAll(filepath.Dir(broken), 0o700)).To(Succeed())
+		Expect(os.WriteFile(broken, []byte("instaler: 1.2.3"), 0o600)).To(Succeed())
+
+		original, err := filepath.Abs(filepath.Join("..", "..", listFile))
+		Expect(err).NotTo(HaveOccurred())
+		overlay, err := json.Marshal(map[string]any{"Replace": map[string]string{original: broken}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(filepath.Join(dir, "overlay.json"), overlay, 0o600)).To(Succeed())
+		generator := filepath.Join(dir, "osversions")
+		built, err := exec.CommandContext(ctx, "go", "build", "-overlay", filepath.Join(dir, "overlay.json"), "-o", generator, ".").CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(built))
+
+		cmd := exec.CommandContext(ctx, generator, "--check")
+		cmd.Dir = dir
+		printed, err := cmd.CombinedOutput()
+		Expect(err).To(HaveOccurred())
+		Expect(string(printed)).To(And(ContainSubstring("instaler"), Not(ContainSubstring("panic"))))
 	})
 
 	It("fails if the file can't be read", func(ctx SpecContext) {

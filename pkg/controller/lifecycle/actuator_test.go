@@ -371,13 +371,24 @@ var _ = Describe("Actuator", func() {
 				}))
 			})
 
-			It("fails while ours is still being deleted", func(ctx SpecContext) {
+			DescribeTable("fails while ours is still being deleted", func(ctx SpecContext, resourceManagerArgs ...string) {
 				installed = beingDeleted(ours())
+				resourceManager.Spec.Template.Spec.Containers[0].Args = resourceManagerArgs
 				err := start().Reconcile(ctx, GinkgoLogr, ex)
 				Expect(err).To(MatchError(ContainSubstring("still being deleted")))
 				Expect(v1beta1helper.ExtractErrorCodes(err)).To(BeEmpty())
 				Expect(writes).To(BeEmpty())
 				Expect(shootClients).To(BeZero())
+			},
+				Entry("and the resource manager has our argument", "--extra-target-namespace=gpu-operator"),
+				Entry("and the resource manager doesn't have our argument"),
+			)
+
+			It("doesn't keep the objects anymore if a migration was stopped", func(ctx SpecContext) {
+				installed = ours()
+				installed.Spec.KeepObjects = ptr.To(true)
+				Expect(start().Reconcile(ctx, GinkgoLogr, ex)).To(Succeed())
+				Expect(managedResource(ctx).Spec.KeepObjects).To(HaveValue(BeFalse()))
 			})
 
 			Describe("if the resource manager can't manage our namespace", func() {

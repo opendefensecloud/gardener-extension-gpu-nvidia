@@ -13,7 +13,7 @@ import (
 )
 
 var _ = Describe("NewCommand", func() {
-	It("prints its version and exits without a cluster", func() {
+	It("has the name of the extension, its own leader election ID and a flag for the version", func() {
 		cmd := app.NewCommand()
 		Expect(cmd.Use).To(Equal("gardener-extension-gpu-nvidia"))
 		Expect(cmd.Flags().Lookup("leader-election-id").DefValue).To(Equal("gardener-extension-gpu-nvidia-leader-election"))
