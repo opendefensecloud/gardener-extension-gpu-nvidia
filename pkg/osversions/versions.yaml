@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: Contributors to the gardener-extension-gpu-nvidia project
+# SPDX-License-Identifier: Apache-2.0
+
+# The Garden Linux versions with a driver image, their kernel and the digest of that image.
+# installer and driver are set by hand. "go run ./hack/osversions" generates the versions.
+installer: "1.31.0"
+driver: "580"
+versions:
+- os: 2150.19.0
+  kernel: 6.18.70
+  digest: sha256:f8a5c860dcb699038af5b4b090cf5fbf4e43e02052b80b8343c41b089590b83b
+- os: 2150.18.0
+  kernel: 6.18.67
+  digest: sha256:9dd8502ff0ef2294947537c72b9c3e462e4cd4d56c05f7810d7beb5acb223fd8
+- os: 2150.17.0
+  kernel: 6.18.65
+  digest: sha256:4f4d8de45a1c16cf6584b12c0e1390af8b61b59c93d95033f8daaeec268a66c0
+- os: 2150.15.0
+  kernel: 6.18.63
+  digest: sha256:a04ff5bb58c892f65276a2aa9ec8b73423509b7fbe6e3a0e5d1b831ca617dade
+- os: 2150.14.0
+  kernel: 6.18.59
+  digest: sha256:89a2d52e6833837ecf468b6ca8538e0fd6179d624fa7b20d7d4ca7692b57a067
+- os: 2150.13.0
+  kernel: 6.18.58
+  digest: sha256:86e93e0b5e9441b2dcc90adf86d8a1eb849a69922f3fa69629a6241daee6a095
+- os: 2150.12.0
+  kernel: 6.18.56
+  digest: sha256:ce14f865cc03ab5c1d7ed5bde154f36d92e4b84ddb97e2a58bceb15872cdf9bf
+- os: 2150.11.0
+  kernel: 6.18.53
+  digest: sha256:1007eeabc82c9123c1f35d543b6c46183fd1ba811f2863a0c1f2fd44af8cb539
+- os: 2150.10.0
+  kernel: 6.18.50
+  digest: sha256:4354b64d9088eda361db100cd39af116445b4d936e211daccae61e199b380c50
+- os: 2150.9.0
+  kernel: 6.18.44
+  digest: sha256:2ae53d82b01a8d7c23521dfd488df451953b8df83f87e2d5bd4548c61aad70fb
+- os: 2150.8.0
+  kernel: 6.18.41
+  digest: sha256:828a7f70d0838c34c552370452a562671e0f75daa515cabbbed027722c9883bf
+- os: 2150.7.0
+  kernel: 6.18.38
+  digest: sha256:6d2f1c9d1f51cf0abfb4a6f02657da839a339f4fec93e2a4924e58670afbd2b3
+- os: 2150.6.0
+  kernel: 6.18.37
+  digest: sha256:68ed73241493f3f05cabd59e56c14e6f78c3d3f0ee9e986b2eebb3473de4ec0e
+- os: 2150.5.0
+  kernel: 6.18.35
+  digest: sha256:89b26b5f0dc27dbec24cd91d7799a85ae0d80da940675d88c689d1fe9671803d
+- os: 2150.4.0
+  kernel: 6.18.33
+  digest: sha256:576a8d14c6f3ed920115f295d315f539e4d0fbcede58361a71c7ecf63602cf6b
+- os: 2150.3.0
+  kernel: 6.18.28
+  digest: sha256:2f0039626950690485009b54856b8ee0e5922449bb360817ae52eb7bd5a2fe10
+- os: 2150.2.0
+  kernel: 6.18.24
+  digest: sha256:04ba6fe2c09a80b9e215cd7b1acb0c317c11958043a6897eb6003722e5c57007
+- os: 2150.1.0
+  kernel: 6.18.19
+  digest: sha256:29be925ded553e14fd773d7cbcfa0cb2e422ba6fa8d475c4ab9604133183c308
+- os: 2150.0.0
+  kernel: 6.18.12
+  digest: sha256:5a0dab1163e45a56b18def47bc83844c7109923a07d9c909a0f563312c1f787d

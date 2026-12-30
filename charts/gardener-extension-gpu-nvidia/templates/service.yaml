@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: Contributors to the Gardener project
+# SPDX-FileCopyrightText: Contributors to the gardener-extension-gpu-nvidia project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Copied from github.com/gardener/gardener-extension-registry-cache. Changed: names and no metrics.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "labels" . | nindent 4 }}
+  annotations:
+    # The seed's API server calls the webhook, and it can run outside of the seed.
+    networking.resources.gardener.cloud/from-world-to-ports: '[{"protocol":"TCP","port":{{ .Values.webhookConfig.serverPort }}}]'
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "labels" . | nindent 4 }}
+  ports:
+  - name: webhook-server
+    port: {{ .Values.webhookConfig.servicePort }}
+    protocol: TCP
+    targetPort: {{ .Values.webhookConfig.serverPort }}

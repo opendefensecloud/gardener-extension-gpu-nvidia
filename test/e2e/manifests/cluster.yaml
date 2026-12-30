@@ -1,0 +1,120 @@
+# SPDX-FileCopyrightText: Contributors to the gardener-extension-gpu-nvidia project
+# SPDX-License-Identifier: Apache-2.0
+#
+# What gardenlet tells extensions about a shoot. e2e_test.go replaces ${KUBERNETES_VERSION} and ${OS_VERSION}.
+apiVersion: extensions.gardener.cloud/v1alpha1
+kind: Cluster
+metadata:
+  name: shoot--e2e--gpu
+spec:
+  cloudProfile:
+    apiVersion: core.gardener.cloud/v1beta1
+    kind: CloudProfile
+    metadata:
+      name: local
+    spec:
+      type: local
+      kubernetes:
+        versions:
+        - version: ${KUBERNETES_VERSION}
+      machineImages:
+      - name: gardenlinux
+        versions:
+        - version: ${OS_VERSION}
+          architectures:
+          - amd64
+          cri:
+          - name: containerd
+      machineTypes:
+      - name: no-gpu
+        architecture: amd64
+        cpu: "4"
+        gpu: "0"
+        memory: 16Gi
+      - name: one-gpu
+        architecture: amd64
+        cpu: "4"
+        gpu: "1"
+        memory: 16Gi
+      regions:
+      - name: local
+        zones:
+        - name: "0"
+  seed:
+    apiVersion: core.gardener.cloud/v1beta1
+    kind: Seed
+    metadata:
+      name: local
+    spec:
+      provider:
+        type: local
+        region: local
+        zones:
+        - "0"
+      networks:
+        nodes: 10.1.0.0/16
+        pods: 10.2.0.0/16
+        services: 10.3.0.0/16
+  shoot:
+    apiVersion: core.gardener.cloud/v1beta1
+    kind: Shoot
+    metadata:
+      name: gpu
+      namespace: garden-e2e
+    spec:
+      cloudProfile:
+        kind: CloudProfile
+        name: local
+      region: local
+      seedName: local
+      purpose: testing
+      extensions:
+      - type: gpu-nvidia
+      kubernetes:
+        version: ${KUBERNETES_VERSION}
+      networking:
+        type: calico
+        nodes: 10.4.0.0/16
+        pods: 10.5.0.0/16
+        services: 10.6.0.0/16
+      provider:
+        type: local
+        workers:
+        # Stays when the test removes the other one. It has no nodes, which our extension doesn't care about.
+        - name: cpu
+          machine:
+            type: no-gpu
+            architecture: amd64
+            image:
+              name: gardenlinux
+              version: ${OS_VERSION}
+          cri:
+            name: containerd
+          minimum: 1
+          maximum: 1
+          maxSurge: 1
+          maxUnavailable: 0
+          systemComponents:
+            allow: true
+          zones:
+          - "0"
+        # The worker node of the kind cluster.
+        - name: gpu
+          machine:
+            type: one-gpu
+            architecture: amd64
+            image:
+              name: gardenlinux
+              version: ${OS_VERSION}
+          cri:
+            name: containerd
+          minimum: 1
+          maximum: 1
+          maxSurge: 1
+          maxUnavailable: 0
+          systemComponents:
+            allow: true
+          zones:
+          - "0"
+    status:
+      technicalID: shoot--e2e--gpu

@@ -1,0 +1,13 @@
+{{- /*
+SPDX-FileCopyrightText: Contributors to the gardener-extension-gpu-nvidia project
+SPDX-License-Identifier: Apache-2.0
+
+Older versions of the resource manager don't know the flag that our webhook adds, so they would no longer start in any
+shoot with GPUs. The version is empty in "helm lint". A development version such as v1.147.0-dev counts as older than
+v1.147.0, because it may not have the flag yet.
+*/ -}}
+{{- with .Values.gardener.version }}
+{{- if lt ((semver .).Compare (semver "v1.147.0")) 0 }}
+{{- fail (printf "gardener-extension-gpu-nvidia needs Gardener v1.147.0 or newer, but the gardenlet has version %s" .) }}
+{{- end }}
+{{- end }}

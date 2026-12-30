@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: Contributors to the gardener-extension-gpu-nvidia project
+# SPDX-License-Identifier: Apache-2.0
+#
+# What Gardener creates in every seed before it installs an extension, as far as we need it.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: gardener-system-900
+value: 999998900
+globalDefault: false
+description: PriorityClass for Seed system components
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: extension-gpu-nvidia
+  labels:
+    gardener.cloud/role: extension
+    # From the annotation in example/extension.yaml.
+    pod-security.kubernetes.io/enforce: restricted
+---
+# The control plane of the shoot, with the labels that gardenlet sets.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shoot--e2e--gpu
+  labels:
+    gardener.cloud/role: shoot
+    seed.gardener.cloud/provider: local
+    shoot.gardener.cloud/provider: local
+    networking.shoot.gardener.cloud/provider: calico
+    # Our webhook only acts in namespaces with this label.
+    extensions.gardener.cloud/gpu-nvidia: "true"
+    high-availability-config.resources.gardener.cloud/consider: "true"
+    pod-security.kubernetes.io/enforce: privileged

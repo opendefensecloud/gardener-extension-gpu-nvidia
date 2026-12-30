@@ -1,0 +1,193 @@
+# SPDX-FileCopyrightText: Contributors to the Gardener project
+# SPDX-FileCopyrightText: Contributors to the gardener-extension-gpu-nvidia project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Copied from github.com/gardener/gardener-extension-shoot-agent-sandbox. Changed: names, the rules allow only what the
+# extension and Gardener's library really do, and what they only do in our own namespace is in a Role.
+#
+# The command reads Secrets, Deployments, ManagedResources, Leases and webhook configurations without a cache, see
+# app.go. So it needs no right to list or watch them, except for the Secrets in our own namespace.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "name" . }}
+  labels:
+    {{- include "labels" . | nindent 4 }}
+rules:
+# The command reads these and Namespaces only through a cache, which lists and watches them.
+- apiGroups:
+  - extensions.gardener.cloud
+  resources:
+  - clusters
+  - extensions
+  verbs:
+  - list
+  - watch
+# gardenlet names an Extension after its type.
+- apiGroups:
+  - extensions.gardener.cloud
+  resources:
+  - extensions
+  resourceNames:
+  - gpu-nvidia
+  verbs:
+  - patch
+- apiGroups:
+  - extensions.gardener.cloud
+  resources:
+  - extensions/status
+  resourceNames:
+  - gpu-nvidia
+  verbs:
+  - patch
+  - update
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - list
+  - watch
+# The GPU Operator for the shoot. A name can't restrict the right to create an object.
+- apiGroups:
+  - resources.gardener.cloud
+  resources:
+  - managedresources
+  verbs:
+  - create
+- apiGroups:
+  - resources.gardener.cloud
+  resources:
+  - managedresources
+  resourceNames:
+  - extension-gpu-nvidia
+  verbs:
+  - get
+  - update
+  - patch
+  - delete
+# The content of that ManagedResource, whose Secrets have a hash in their names, and the access to the shoot.
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - apps
+  resources:
+  - deployments
+  resourceNames:
+  - gardener-resource-manager
+  verbs:
+  - get
+- apiGroups:
+  - admissionregistration.k8s.io
+  resources:
+  - mutatingwebhookconfigurations
+  verbs:
+  - create
+- apiGroups:
+  - admissionregistration.k8s.io
+  resources:
+  - mutatingwebhookconfigurations
+  resourceNames:
+  - {{ include "name" . }}
+  verbs:
+  - get
+  - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "name" . }}
+  labels:
+    {{- include "labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "name" . }}
+subjects:
+- kind: ServiceAccount
+  name: {{ include "name" . }}
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "labels" . | nindent 4 }}
+rules:
+# The certificate of the webhook and its CA, whose Secrets have a hash in their names.
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+  - list
+  - create
+  - patch
+  - delete
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - create
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  resourceNames:
+  - {{ include "name" . }}-leader-election
+  verbs:
+  - get
+  - update
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  resourceNames:
+  - gardener-extension-heartbeat
+  verbs:
+  - get
+  - patch
+# The leader election reports who the leader is.
+- apiGroups:
+  - ""
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "name" . }}
+subjects:
+- kind: ServiceAccount
+  name: {{ include "name" . }}
+  namespace: {{ .Release.Namespace }}

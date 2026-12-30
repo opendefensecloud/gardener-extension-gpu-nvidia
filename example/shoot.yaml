@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: Contributors to the gardener-extension-gpu-nvidia project
+# SPDX-License-Identifier: Apache-2.0
+#
+# A Shoot with one GPU worker pool. Only the extension and the worker pool matter here. The rest depends on your
+# landscape: the profile, the credentials, the region, the provider with its configuration, and the network.
+apiVersion: core.gardener.cloud/v1beta1
+kind: Shoot
+metadata:
+  name: gpu-example
+  namespace: garden-example
+spec:
+  cloudProfile:
+    kind: CloudProfile
+    name: example
+  credentialsBindingName: example
+  region: example-region
+  extensions:
+  - type: gpu-nvidia
+  kubernetes:
+    version: "1.37"
+  networking:
+    type: calico
+  provider:
+    type: example
+    workers:
+    - name: gpu
+      minimum: 1
+      maximum: 2
+      machine:
+        # A machine type that has GPUs according to the CloudProfile.
+        type: example-gpu
+        architecture: amd64
+        image:
+          name: gardenlinux
+          version: 2150.19.0

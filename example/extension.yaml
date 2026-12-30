@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: Contributors to the Gardener project
+# SPDX-FileCopyrightText: Contributors to the gardener-extension-gpu-nvidia project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Registers the extension with Gardener. Apply it to the runtime cluster of the garden.
+#
+# Copied from github.com/gardener/gardener-extension-shoot-agent-sandbox. Changed: names and a stricter pod security.
+apiVersion: operator.gardener.cloud/v1alpha1
+kind: Extension
+metadata:
+  name: extension-gpu-nvidia
+  annotations:
+    security.gardener.cloud/pod-security-enforce: restricted
+spec:
+  deployment:
+    extension:
+      helm:
+        ociRepository:
+          # Replace the tag with a released version, better together with its digest.
+          ref: ghcr.io/opendefensecloud/charts/gardener-extension-gpu-nvidia:v0.1.0
+  resources:
+  - kind: Extension
+    type: gpu-nvidia
+    # Switches the extension on for all shoots. Nothing is installed without GPU workers, but an outage of this extension
+    # then blocks the reconciliation of every shoot that has workers.
+    # autoEnable: [shoot]

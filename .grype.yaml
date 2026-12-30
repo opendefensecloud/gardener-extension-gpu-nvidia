@@ -1,0 +1,12 @@
+# Every finding fails the build, of any severity and with or without a fix.
+only-fixed: false
+fail-on-severity: negligible
+show-suppressed: true
+
+# Exceptions are only allowed for findings that don't affect our image. Each needs the reason and an expiry date, and
+# the release notes list it:
+#   - vulnerability: CVE-0000-00000
+#     package:
+#       name: example.com/module
+#     reason: "Expires 2027-01-31. The vulnerable function isn't linked into our binary."
+ignore: []

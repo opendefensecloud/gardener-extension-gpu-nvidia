@@ -1,0 +1,41 @@
+version: "2"
+run:
+  build-tags:
+    - integration
+    - e2e
+linters:
+  enable:
+    - ginkgolinter
+    - misspell
+    - nilerr
+    - revive
+    - unconvert
+    - unparam
+    - whitespace
+  settings:
+    revive:
+      enable-default-rules: true
+    staticcheck:
+      dot-import-whitelist:
+        - github.com/onsi/ginkgo/v2
+        - github.com/onsi/gomega
+  exclusions:
+    generated: lax
+    rules:
+      - linters:
+          - revive
+        text: dot-imports
+        path: _test\.go$
+formatters:
+  enable:
+    - gci
+    - gofmt
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - localmodule
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

@@ -1,0 +1,161 @@
+# SPDX-FileCopyrightText: Contributors to the gardener-extension-gpu-nvidia project
+# SPDX-License-Identifier: Apache-2.0
+#
+# The shoot's gardener-resource-manager. The Deployment and the configuration are what gardenlet creates, see
+# pkg/component/gardener/resourcemanager in github.com/gardener/gardener, but without the controllers and webhooks that
+# have nothing to do with ManagedResources. The argument of our webhook is missing on purpose.
+#
+# run.sh replaces ${GARDENER_VERSION} and creates the Secret with the certificate. The version is the one in go.mod. The
+# image has no digest, because somebody would have to change it by hand with every new version.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gardener-resource-manager
+  namespace: shoot--e2e--gpu
+---
+# These tests aren't about the rights of the resource manager.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: gardener-resource-manager
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+- kind: ServiceAccount
+  name: gardener-resource-manager
+  namespace: shoot--e2e--gpu
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gardener-resource-manager
+  namespace: shoot--e2e--gpu
+data:
+  config.yaml: |
+    apiVersion: resourcemanager.config.gardener.cloud/v1alpha1
+    kind: ResourceManagerConfiguration
+    sourceClientConnection:
+      namespaces:
+      - shoot--e2e--gpu
+    targetClientConnection:
+      kubeconfig: /etc/gardener-resource-manager-config/kubeconfig
+      # gardenlet sets exactly these for every shoot.
+      namespaces:
+      - kube-system
+      - kubernetes-dashboard
+      - kube-node-lease
+    leaderElection:
+      leaderElect: true
+      resourceName: gardener-resource-manager
+      resourceNamespace: shoot--e2e--gpu
+    server:
+      healthProbes:
+        port: 8081
+      metrics:
+        port: 8080
+      webhooks:
+        port: 10250
+        tls:
+          serverCertDir: /etc/gardener-resource-manager-tls
+    logLevel: info
+    logFormat: json
+    controllers:
+      clusterID: e2e
+      garbageCollector:
+        enabled: true
+        syncPeriod: 12h
+      health:
+        syncPeriod: 1m
+      managedResource:
+        syncPeriod: 1h
+        alwaysUpdate: true
+  # The shoot is the same cluster, so the resource manager uses its own ServiceAccount there.
+  kubeconfig: |
+    apiVersion: v1
+    kind: Config
+    clusters:
+    - name: shoot
+      cluster:
+        server: https://kubernetes.default.svc
+        certificate-authority: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    users:
+    - name: gardener-resource-manager
+      user:
+        tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+    contexts:
+    - name: shoot
+      context:
+        cluster: shoot
+        user: gardener-resource-manager
+    current-context: shoot
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gardener-resource-manager
+  namespace: shoot--e2e--gpu
+  labels:
+    app: gardener-resource-manager
+    gardener.cloud/role: controlplane
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app: gardener-resource-manager
+  template:
+    metadata:
+      labels:
+        app: gardener-resource-manager
+        gardener.cloud/role: controlplane
+    spec:
+      serviceAccountName: gardener-resource-manager
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: gardener-resource-manager
+        image: europe-docker.pkg.dev/gardener-project/releases/gardener/resource-manager:${GARDENER_VERSION}
+        imagePullPolicy: IfNotPresent
+        args:
+        - --config=/etc/gardener-resource-manager-config/config.yaml
+        ports:
+        - name: metrics
+          containerPort: 8080
+        - name: health
+          containerPort: 8081
+        resources:
+          requests:
+            cpu: 10m
+            memory: 30M
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8081
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 5
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: 8081
+          initialDelaySeconds: 10
+        securityContext:
+          allowPrivilegeEscalation: false
+        volumeMounts:
+        - name: config
+          mountPath: /etc/gardener-resource-manager-config
+          readOnly: true
+        - name: tls
+          mountPath: /etc/gardener-resource-manager-tls
+          readOnly: true
+      volumes:
+      - name: config
+        configMap:
+          name: gardener-resource-manager
+      - name: tls
+        secret:
+          secretName: gardener-resource-manager-server

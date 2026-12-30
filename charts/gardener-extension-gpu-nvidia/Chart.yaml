@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: Contributors to the gardener-extension-gpu-nvidia project
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: gardener-extension-gpu-nvidia
+description: Runs the extension that installs the NVIDIA GPU Operator in Gardener shoots.
+type: application
+# The release workflow replaces both versions.
+version: 0.1.0-dev
+appVersion: v0.1.0-dev
+home: https://github.com/opendefensecloud/gardener-extension-gpu-nvidia

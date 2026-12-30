@@ -1,0 +1,7 @@
+# The tests of the chart.
+*.go
+
+.DS_Store
+.idea/
+.vscode/
+*~
