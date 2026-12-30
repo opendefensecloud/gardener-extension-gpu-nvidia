@@ -13,6 +13,7 @@ require (
 	github.com/spf13/pflag v1.1.0
 	helm.sh/helm/v4 v4.3.2
 	k8s.io/api v0.37.4
+	k8s.io/apiextensions-apiserver v0.37.4
 	k8s.io/apimachinery v0.37.4
 	k8s.io/autoscaler/vertical-pod-autoscaler v1.8.1
 	k8s.io/client-go v0.37.4
@@ -216,7 +217,6 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	istio.io/api v1.32.0 // indirect
 	istio.io/client-go v1.32.0 // indirect
-	k8s.io/apiextensions-apiserver v0.37.4 // indirect
 	k8s.io/apiserver v0.37.4 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect
 	k8s.io/kube-aggregator v0.37.4 // indirect

@@ -6,6 +6,10 @@ IMAGE := ghcr.io/opendefensecloud/$(NAME)
 
 GOLANGCI_LINT_VERSION := v2.16.0
 GOVULNCHECK_VERSION   := v1.11.0
+# The same version as controller-runtime in go.mod.
+SETUP_ENVTEST_VERSION := v0.25.3
+# The version of the API server for the integration tests.
+ENVTEST_K8S_VERSION   := 1.37.0
 
 # The version that the binary reports. The Dockerfile passes it on.
 EFFECTIVE_VERSION ?= $(shell cat VERSION)
@@ -21,6 +25,11 @@ build: ## Build the binary for GOOS and GOARCH into bin/.
 .PHONY: test
 test: ## Run the unit tests.
 	go test -race ./...
+
+.PHONY: test-integration
+test-integration: ## Run the integration tests. They start an API server, so they refuse to run outside of CI.
+	assets="$$(go run sigs.k8s.io/controller-runtime/tools/setup-envtest@$(SETUP_ENVTEST_VERSION) use --print path $(ENVTEST_K8S_VERSION))" && \
+	KUBEBUILDER_ASSETS="$$assets" go test -tags integration -count 1 -timeout 12m ./test/integration -ginkgo.timeout=10m
 
 .PHONY: lint
 lint: ## Check style and formatting.
