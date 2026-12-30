@@ -5,6 +5,8 @@ on:
   push:
     branches:
       - main
+  # The release workflow runs these jobs first.
+  workflow_call:
 
 permissions:
   contents: read
@@ -32,6 +34,8 @@ jobs:
         run: make test
       - name: Look for known vulnerabilities
         run: make vuln
+      - name: Check the exceptions in .grype.yaml
+        run: go run ./hack/release exceptions
 
   integration:
     runs-on: ubuntu-latest
