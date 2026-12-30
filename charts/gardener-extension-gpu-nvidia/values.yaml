@@ -4,7 +4,7 @@
 image:
   repository: ghcr.io/opendefensecloud/gardener-extension-gpu-nvidia
   # The release workflow writes the tag and the digest here, as in v0.1.0@sha256:...
-  tag: v0.1.0-dev
+  tag: v0.2.0-dev
   pullPolicy: IfNotPresent
 
 replicaCount: 2
