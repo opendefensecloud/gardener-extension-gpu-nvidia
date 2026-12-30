@@ -11,7 +11,7 @@ To do that, it installs NVIDIA's [GPU Operator](https://github.com/NVIDIA/gpu-op
 
 | What | Requirement |
 |---|---|
-| Gardener | gardenlet v1.147.0 or newer. The chart refuses to install on older ones. Built and tested only with Gardener v1.156.1: Gardener's [version skew policy](https://github.com/gardener/gardener/blob/v1.156.1/docs/deployment/version_skew_policy.md#supported-gardener-extension-versions) asks for a gardenlet that is at least as new as that. |
+| Gardener | gardenlet v1.156.1 or newer. This is the version that the extension is built and tested with, and Gardener's [version skew policy](https://github.com/gardener/gardener/blob/v1.156.1/docs/deployment/version_skew_policy.md#supported-gardener-extension-versions) asks for a gardenlet that is at least as new. The chart refuses to install on older ones. Only v0.1.0 of the extension still accepts gardenlet v1.147.0 or newer. |
 | Garden | Managed by [gardener-operator](https://github.com/gardener/gardener/blob/v1.156.1/docs/concepts/operator.md), because the registration uses its `Extension` resource. |
 | Kubernetes version of the shoot | 1.35 to 1.37 |
 | GPU nodes | Garden Linux on amd64, in one of the [versions with a driver image](pkg/osversions/versions.yaml) |
@@ -231,7 +231,8 @@ Every known vulnerability in our image fails CI, the release and the daily scan.
 
 Releases depend on these settings of the repo:
 
-- Rulesets protect `main` and the tags `v*`. Changes to `main` need a pull request that passes CI, and nobody can move or delete a release tag. But anybody with write access can create one, also on a branch. The release workflow refuses a tag that isn't on `main`, but it comes from the tagged commit itself, so somebody could remove this check there and get a valid signature. So only give write access to people who may publish releases.
+- Rulesets protect `main` and the tags `v*`. Changes to `main` need a pull request that passes CI. Only admins of the repo can create a release tag, and nobody can move or delete one. The release workflow refuses a tag that isn't on `main`, but it comes from the tagged commit itself, so an admin could remove this check there and get a valid signature.
+- Anybody with write access can still change the files of a GitHub Release, and push to the packages with a workflow on a branch. That doesn't give them the signature of a release, but not everybody checks it. So only give write access to people whom you trust with releases.
 - Private vulnerability reporting is on. [SECURITY.md](SECURITY.md) sends people there.
 
 For each release:
