@@ -27,6 +27,10 @@ var _ = Describe("NewCommand", func() {
 		Expect(controllers).To(ConsistOf("heartbeat", "gpu-nvidia-lifecycle", "gpu-nvidia-healthcheck"))
 	})
 
+	It("can't be told to ignore gardenlet's requests, because it would then miss changes of the worker pools", func() {
+		Expect(app.NewCommand().Flags().Lookup("ignore-operation-annotation")).To(BeNil())
+	})
+
 	It("renews the heartbeat well within the 5 minutes that gardenlet waits for it", func() {
 		Expect(app.NewCommand().Flags().Lookup("heartbeat-renew-interval-seconds").DefValue).To(Equal("30"))
 	})

@@ -31,7 +31,6 @@ type options struct {
 	controllerOptions  *extensionscmdcontroller.ControllerOptions
 	heartbeatOptions   *extensionsheartbeatcmd.Options
 	controllerSwitches *extensionscmdcontroller.SwitchOptions
-	reconcileOptions   *extensionscmdcontroller.ReconcilerOptions
 	webhookOptions     *extensionscmdwebhook.AddToManagerOptions
 	gpuNodeOptions     *gpuNodeOptions
 	optionAggregator   extensionscmdcontroller.OptionAggregator
@@ -58,7 +57,6 @@ func newOptions() *options {
 			extensionscmdcontroller.Switch(lifecycle.ControllerName, lifecycle.AddToManager),
 			extensionscmdcontroller.Switch(healthcheck.ControllerName, healthcheck.AddToManager),
 		),
-		reconcileOptions: &extensionscmdcontroller.ReconcilerOptions{},
 		// Our webhook is for the seed, so the options for webhooks in shoots stay empty.
 		webhookOptions: extensionscmdwebhook.NewAddToManagerOptions(
 			constants.ExtensionType,
@@ -78,7 +76,6 @@ func newOptions() *options {
 		o.controllerOptions,
 		extensionscmdcontroller.PrefixOption("heartbeat-", o.heartbeatOptions),
 		o.controllerSwitches,
-		o.reconcileOptions,
 		o.webhookOptions,
 		o.gpuNodeOptions,
 	)

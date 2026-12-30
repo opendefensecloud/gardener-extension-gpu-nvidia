@@ -18,6 +18,7 @@ import (
 	gardencorev1beta1 "github.com/gardener/gardener/pkg/apis/core/v1beta1"
 	extensionsv1alpha1 "github.com/gardener/gardener/pkg/apis/extensions/v1alpha1"
 	resourcesv1alpha1 "github.com/gardener/gardener/pkg/apis/resources/v1alpha1"
+	"github.com/go-logr/logr/funcr"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	gomegatypes "github.com/onsi/gomega/types"
@@ -36,6 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/opendefensecloud/gardener-extension-gpu-nvidia/pkg/controller/healthcheck"
 )
@@ -330,6 +332,25 @@ var _ = Describe("Node check", func() {
 			Entry("a node that lost all its GPUs", withCapacity(4), "0 of 4"),
 		)
 
+		It("logs a node whose own machine type is unknown, but only once", func(ctx SpecContext) {
+			var lines []string
+			logging := logf.IntoContext(ctx, funcr.New(func(_, line string) { lines = append(lines, line) }, funcr.Options{}))
+			names := func(name string) gomegatypes.GomegaMatcher {
+				return containAll([]string{`"node"="` + name + `"`, `"pool"="gpu-pool"`, `"machineType"="not-in-the-cloudprofile"`})
+			}
+
+			shoot.nodes = []*corev1.Node{node("a", 0, withMachineType("not-in-the-cloudprofile")), node("b", 4)}
+			for range 3 {
+				expectHealthy(logging)
+				after(30 * time.Second)
+			}
+			Expect(lines).To(ConsistOf(names("a")))
+
+			shoot.nodes = append(shoot.nodes, node("c", 0, withMachineType("not-in-the-cloudprofile")))
+			expectHealthy(logging)
+			Expect(lines).To(ConsistOf(names("a"), names("c")))
+		})
+
 		It("accepts a node that offers all GPUs of its own machine type", func(ctx SpecContext) {
 			shoot.nodes = []*corev1.Node{node("a", 1, withMachineType("one-gpu"))}
 			expectHealthy(ctx)
@@ -363,6 +384,18 @@ var _ = Describe("Node check", func() {
 			reason(ctx, "k8s-driver-manager", "CrashLoopBackOff")
 		})
 
+		DescribeTable("says that the driver pod can't be scheduled", func(ctx SpecContext, expected string, conditions ...corev1.PodCondition) {
+			shoot.pods = []*corev1.Pod{driverPod("a", unscheduled(conditions...))}
+			reason(ctx, "Its driver pod gpu-operator/driver-a can't be scheduled"+expected)
+		},
+			Entry("with the scheduler's reason", ": 0/2 nodes are available: 1 Insufficient memory.",
+				corev1.PodCondition{Type: "Other", Status: corev1.ConditionFalse, Message: "another condition"},
+				corev1.PodCondition{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Message: "0/2 nodes are available: 1 Insufficient memory."},
+			),
+			Entry("without a reason", "."),
+			Entry("with a condition that has no message", ".", corev1.PodCondition{Type: corev1.PodScheduled, Status: corev1.ConditionFalse}),
+		)
+
 		It("says that the driver isn't loaded yet", func(ctx SpecContext) {
 			shoot.pods = []*corev1.Pod{driverPod("a", func(p *corev1.Pod) {
 				p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse}}
@@ -381,6 +414,8 @@ var _ = Describe("Node check", func() {
 		},
 			Entry("no pod at all"),
 			Entry("one on another node", driverPod("b")),
+			Entry("one that waits for another node", driverPod("b", unscheduled())),
+			Entry("one that waits for no node in particular", driverPod("a", unscheduled(), func(p *corev1.Pod) { p.Spec.Affinity = nil })),
 			Entry("one in another namespace", driverPod("a", func(p *corev1.Pod) { p.Namespace = "default" })),
 			Entry("another pod of the operator", driverPod("a", func(p *corev1.Pod) { p.Labels["app.kubernetes.io/component"] = "nvidia-dcgm-exporter" })),
 		)
@@ -743,6 +778,19 @@ func driverPod(nodeName string, changes ...func(*corev1.Pod)) *corev1.Pod {
 		change(p)
 	}
 	return p
+}
+
+// unscheduled takes the pod off its node. As the DaemonSet controller does, it leaves the node in the affinity.
+func unscheduled(conditions ...corev1.PodCondition) func(*corev1.Pod) {
+	return func(p *corev1.Pod) {
+		p.Spec.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
+			RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{
+				MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{p.Spec.NodeName}}},
+			}}},
+		}}
+		p.Spec.NodeName = ""
+		p.Status = corev1.PodStatus{Phase: corev1.PodPending, Conditions: conditions}
+	}
 }
 
 func waiting(container, image, reason string) corev1.ContainerStatus {

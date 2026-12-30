@@ -27,19 +27,18 @@ var DefaultAddOptions AddOptions
 type AddOptions struct {
 	// ControllerOptions are the general options of a controller.
 	ControllerOptions controller.Options
-	// IgnoreOperationAnnotation makes the controller react to changes of the Extension's spec, and no longer to
-	// gardenlet's requests. It then doesn't notice changes of the worker pools.
-	IgnoreOperationAnnotation bool
 }
 
 // AddToManager adds a controller for the Extension resources of our type to the manager.
 func AddToManager(ctx context.Context, mgr manager.Manager) error {
+	// The controller must react to gardenlet's requests, because worker pools aren't in the Extension's spec.
+	const ignoreOperationAnnotation = false
 	return extension.Add(mgr, extension.AddArgs{
 		Actuator:          NewActuator(mgr.GetClient(), newShootClient),
 		Name:              ControllerName,
 		FinalizerSuffix:   constants.ExtensionType,
 		ControllerOptions: DefaultAddOptions.ControllerOptions,
-		Predicates:        extension.DefaultPredicates(ctx, mgr, DefaultAddOptions.IgnoreOperationAnnotation),
+		Predicates:        extension.DefaultPredicates(ctx, mgr, ignoreOperationAnnotation),
 		Type:              constants.ExtensionType,
 		ExtensionClasses:  []extensionsv1alpha1.ExtensionClass{extensionsv1alpha1.ExtensionClassShoot},
 	})

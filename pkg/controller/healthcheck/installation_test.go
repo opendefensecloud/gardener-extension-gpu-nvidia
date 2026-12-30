@@ -273,6 +273,17 @@ var _ = Describe("Installation check", func() {
 			shoot.others = []client.Object{ourPolicy("")}
 			expectProgressing(ctx, unprocessedPolicy)
 		})
+
+		// Our ManagedResource exists until the resource manager has deleted all its objects.
+		It("doesn't miss the ClusterPolicy while the operator is removed after the last GPU pool", func(ctx SpecContext) {
+			shoot.others = nil
+			shoot.workers = []gardencorev1beta1.Worker{cpuPool}
+			expectHealthy(ctx)
+
+			By("still reporting an unsupported pool")
+			shoot.workers = []gardencorev1beta1.Worker{cpuPool, unsupportedPool}
+			Expect(expectBroken(ctx, "ubuntu-pool")).NotTo(ContainSubstring("ClusterPolicy"))
+		})
 	})
 
 	Describe("a failed apply of our objects", func() {
@@ -314,7 +325,13 @@ var _ = Describe("Installation check", func() {
 			expectBroken(ctx, unlistedVersion, missingPolicy, applyError)
 		})
 
-		It("is left to gardenlet if the operator works", func(ctx SpecContext) {
+		It("is named together with an unsupported pool, even if the operator works", func(ctx SpecContext) {
+			shoot.workers = []gardencorev1beta1.Worker{supportedPool, unsupportedPool}
+			shoot.others = []client.Object{ourPolicy("ready")}
+			expectBroken(ctx, "ubuntu-pool", applyError)
+		})
+
+		It("is left to gardenlet if there is no other problem", func(ctx SpecContext) {
 			shoot.others = []client.Object{ourPolicy("ready")}
 			expectHealthy(ctx)
 		})
@@ -343,7 +360,7 @@ var _ = Describe("Installation check", func() {
 		})
 
 		It("returns an error even if something else is broken for sure", func(ctx SpecContext) {
-			shoot.workers = []gardencorev1beta1.Worker{unsupportedPool}
+			shoot.workers = []gardencorev1beta1.Worker{supportedPool, unsupportedPool}
 			shoot.failing = "get ClusterPolicy cluster-policy"
 			expectError(ctx)
 		})

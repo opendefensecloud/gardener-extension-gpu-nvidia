@@ -20,6 +20,7 @@ import (
 	resourcesv1alpha1 "github.com/gardener/gardener/pkg/apis/resources/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/types"
@@ -27,6 +28,7 @@ import (
 	"k8s.io/utils/clock"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/opendefensecloud/gardener-extension-gpu-nvidia/pkg/constants"
 	"github.com/opendefensecloud/gardener-extension-gpu-nvidia/pkg/foreign"
@@ -49,6 +51,8 @@ type nodeCheck struct {
 	deadline time.Duration
 	clock    clock.PassiveClock
 	tracker  *tracker
+	// unknown has the nodes whose machine type is unknown, so that each one is logged only once.
+	unknown *tracker
 
 	seed, shoot client.Client
 }
@@ -61,7 +65,7 @@ var (
 // NewNodeCheck returns a check that fails if a node in a supported GPU pool is ready but doesn't offer all its GPUs
 // within the deadline. The check keeps the times in memory, so they start again when the extension restarts.
 func NewNodeCheck(deadline time.Duration, clock clock.PassiveClock) healthcheck.HealthCheck {
-	return &nodeCheck{deadline: deadline, clock: clock, tracker: newTracker()}
+	return &nodeCheck{deadline: deadline, clock: clock, tracker: newTracker(), unknown: newTracker()}
 }
 
 // InjectSourceClient sets the client for the seed.
@@ -99,7 +103,8 @@ func (c *nodeCheck) Check(ctx context.Context, request types.NamespacedName) (*h
 		return nil, err
 	}
 	now := c.clock.Now()
-	broken := findBroken(cluster, pools.Supported, gpuNodes)
+	broken, unknown := findBroken(cluster, pools.Supported, gpuNodes)
+	c.logUnknown(ctx, request.Namespace, now, unknown)
 	// Before anything else that can fail, so that errors don't move the deadline.
 	since := c.tracker.update(request.Namespace, now, readiness(broken))
 	if len(broken) == 0 {
@@ -206,6 +211,22 @@ func (c *nodeCheck) isForeign(ctx context.Context, namespace string) (bool, erro
 	return len(found) > 0, nil
 }
 
+// logUnknown logs the nodes that this check skips because the CloudProfile doesn't have their machine type.
+func (c *nodeCheck) logUnknown(ctx context.Context, shoot string, now time.Time, nodes []corev1.Node) {
+	current := map[types.UID]bool{}
+	for _, node := range nodes {
+		current[node.UID] = true
+	}
+	since := c.unknown.update(shoot, now, current)
+	for _, node := range nodes {
+		// An earlier time means that an earlier run has logged the node.
+		if since[node.UID].Equal(now) {
+			logf.FromContext(ctx).Info("Not checking the GPUs of a node, because the CloudProfile doesn't have its machine type",
+				"node", node.Name, "pool", node.Labels[v1beta1constants.LabelWorkerPool], "machineType", node.Labels[corev1.LabelInstanceTypeStable])
+		}
+	}
+}
+
 // driverPods returns the driver pods by the name of their node.
 func (c *nodeCheck) driverPods(ctx context.Context) (map[string]*corev1.Pod, error) {
 	pods := &corev1.PodList{}
@@ -214,27 +235,51 @@ func (c *nodeCheck) driverPods(ctx context.Context) (map[string]*corev1.Pod, err
 	}
 	byNode := map[string]*corev1.Pod{}
 	for i := range pods.Items {
-		byNode[pods.Items[i].Spec.NodeName] = &pods.Items[i]
+		byNode[nodeOf(&pods.Items[i])] = &pods.Items[i]
 	}
 	return byNode, nil
 }
 
+// nodeOf returns the name of the node that a pod of a DaemonSet is for, or nothing. As long as the pod isn't scheduled,
+// only the affinity that the DaemonSet controller sets has the name.
+func nodeOf(pod *corev1.Pod) string {
+	if pod.Spec.NodeName != "" {
+		return pod.Spec.NodeName
+	}
+	affinity := pod.Spec.Affinity
+	if affinity == nil || affinity.NodeAffinity == nil || affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution == nil {
+		return ""
+	}
+	for _, term := range affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms {
+		for _, field := range term.MatchFields {
+			if field.Key == metav1.ObjectNameField && field.Operator == corev1.NodeSelectorOpIn && len(field.Values) == 1 {
+				return field.Values[0]
+			}
+		}
+	}
+	return ""
+}
+
 // findBroken returns the nodes that don't offer all GPUs of their machine type, sorted by name. It compares with the
-// machine type and not with the capacity, because that only counts the GPUs that the device plugin found.
-func findBroken(cluster *extensionscontroller.Cluster, pools []gpupool.Pool, nodes []corev1.Node) []brokenNode {
+// machine type and not with the capacity, because that only counts the GPUs that the device plugin found. The nodes
+// whose machine type isn't in the CloudProfile are returned separately, because it can't judge them.
+func findBroken(cluster *extensionscontroller.Cluster, pools []gpupool.Pool, nodes []corev1.Node) (broken []brokenNode, unknown []corev1.Node) {
 	machineTypes := map[string]string{}
 	for _, pool := range pools {
 		machineTypes[pool.Name] = pool.MachineType
 	}
 
-	var broken []brokenNode
 	for _, node := range nodes {
 		if node.DeletionTimestamp != nil || hasCondition(node, nodeTerminating) {
 			continue
 		}
 		pool := node.Labels[v1beta1constants.LabelWorkerPool]
 		offered, expected, known := countGPUs(cluster, node, machineTypes[pool])
-		if !known || offered >= expected {
+		if !known {
+			unknown = append(unknown, node)
+			continue
+		}
+		if offered >= expected {
 			continue
 		}
 		broken = append(broken, brokenNode{
@@ -248,7 +293,7 @@ func findBroken(cluster *extensionscontroller.Cluster, pools []gpupool.Pool, nod
 	}
 	// A client with a cache returns the nodes in any order, and a changed message would update the condition.
 	slices.SortFunc(broken, func(a, b brokenNode) int { return cmp.Compare(a.name, b.name) })
-	return broken
+	return broken, unknown
 }
 
 // countGPUs returns how many GPUs a node offers and how many its machine type has. known is false if the CloudProfile
@@ -294,6 +339,15 @@ func describe(nodes []brokenNode, suffix func(brokenNode) string) string {
 func likelyReason(driver *corev1.Pod) string {
 	if driver == nil {
 		return "It has no driver pod, so it may not have been recognised as a GPU node."
+	}
+	if driver.Spec.NodeName == "" {
+		reason := fmt.Sprintf("Its driver pod %s/%s can't be scheduled", driver.Namespace, driver.Name)
+		for _, condition := range driver.Status.Conditions {
+			if condition.Type == corev1.PodScheduled && condition.Message != "" {
+				reason += ": " + strings.TrimSuffix(condition.Message, ".")
+			}
+		}
+		return reason + "."
 	}
 	// The init containers come first, because the others wait for them.
 	for _, container := range slices.Concat(driver.Status.InitContainerStatuses, driver.Status.ContainerStatuses) {

@@ -111,7 +111,7 @@ The steps run in this order:
 4. **Our ManagedResource is still being deleted:** return a plain error. gardenlet retries.
 5. **The resource manager lacks our namespace argument:** return a plain error. The retry redeploys it, and then the webhook adds the argument. This covers the moment right after the extension was first installed on a seed.
 6. **Our ManagedResource doesn't exist yet:** look for a foreign installation. If there is one, install nothing and return success.
-7. **Write the ManagedResource.** Don't wait for it to be applied or healthy *(author's call)*: a new shoot has no nodes yet, and a failed apply still reaches the Shoot's status, through gardenlet or through our installation check (see [Health](#health)).
+7. **Write the ManagedResource.** Don't wait for it to be applied or healthy *(author's call)*: a new shoot has no nodes yet, and a failed apply still reaches the Shoot's status. gardenlet reports it, or our installation check does if it reports another problem (see [Health](#health)).
 
 Steps 4 and 5 *(author's call)* stop the Shoot's reconcile until a retry succeeds, and the user sees a failed operation for that time. Both clear up without help. Step 4 only happens when a GPU pool returns shortly after the last one was removed.
 
@@ -201,14 +201,14 @@ All rows are evaluated, the messages are joined, and the worst status wins:
 | A GPU pool with another OS or architecture | `False` at once, naming the pool. If Garden Linux GPU pools exist too, the message warns about the mix. |
 | A GPU pool with an unlisted OS version | `False` at once, naming the version and the supported ones |
 | ManagedResource missing although it is needed | `Progressing`, `False` after 15 minutes |
-| `ClusterPolicy` missing, without a state, or with reason `ReconcileFailed`, while our ManagedResource exists | `Progressing`, `False` after 15 minutes |
+| `ClusterPolicy` missing, without a state, or with reason `ReconcileFailed`, while our ManagedResource exists. Skipped if no pool is supported or unknown, because the operator is then being removed. | `Progressing`, `False` after 15 minutes |
 | None of these | `True` |
 
 - **The OS version comes from the worker pool in the Shoot,** so a pool with zero nodes is reported too. The one exception is a node of that version that already offers its GPUs: then nothing is reported. Its version is read from `status.nodeInfo.osImage` *(inferred, to be proven on a real node)*.
 - **`OperandNotReady` isn't reported,** because it is normal after every chart update. The node check covers what matters.
 - **After ours is installed,** only a second `ClusterPolicy` or a `GPUCluster` that isn't ours counts as foreign.
 - **With a foreign installation and none of ours,** the node check reports `True` *(author's call)*, because those nodes aren't ours to judge.
-- **`CheckManagedResource` isn't registered,** because gardenlet already checks every ManagedResource of a shoot. But it stops at the first extension condition that isn't `True`, so our message would hide a failed apply. A failed first apply always leaves the `ClusterPolicy` missing, because the resource manager stops at the first error and applies the `ClusterPolicy` last. So whenever the `ClusterPolicy` row applies and the ManagedResource's condition `ResourcesApplied` reports a failure, the check adds that error to its message. The status stays as in the table.
+- **`CheckManagedResource` isn't registered,** because gardenlet already checks every ManagedResource of a shoot. But it stops at the first extension condition that isn't `True`, so our message would hide a failed apply. So whenever a row applies while our ManagedResource exists and its condition `ResourcesApplied` reports a failure, the check adds that error to its message. The status stays as in the table. If the failed apply is the only problem, the check reports `True` and leaves it to gardenlet.
 - **The heartbeat controller is required.** Without a heartbeat for 5 minutes, gardenlet sets the conditions of these shoots to `Unknown`.
 
 ### Not covered

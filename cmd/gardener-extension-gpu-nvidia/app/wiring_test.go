@@ -78,7 +78,6 @@ var _ = Describe("The options", func() {
 		Expect(complete(
 			"--gpu-node-deadline=1m",
 			"--max-concurrent-reconciles=7",
-			"--ignore-operation-annotation",
 			"--heartbeat-namespace=extension-gpu",
 			// Without --webhook-config-namespace, the library writes a certificate here and doesn't ask the seed for one.
 			"--webhook-config-cert-dir="+GinkgoT().TempDir(),
@@ -118,7 +117,6 @@ var _ = Describe("The options", func() {
 		Expect(opts.addToManager(ctx, mgr)).To(Succeed())
 
 		Expect(lifecycle.DefaultAddOptions.ControllerOptions.MaxConcurrentReconciles).To(Equal(7))
-		Expect(lifecycle.DefaultAddOptions.IgnoreOperationAnnotation).To(BeTrue())
 		Expect(healthcheck.DefaultAddOptions.ControllerOptions.MaxConcurrentReconciles).To(Equal(7))
 		Expect(healthcheck.DefaultAddOptions.NodeDeadline).To(Equal(time.Minute))
 		Expect(extensionsheartbeatcontroller.DefaultAddOptions.ExtensionName).To(Equal("gardener-extension-gpu-nvidia"))

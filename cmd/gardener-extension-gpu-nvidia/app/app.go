@@ -117,7 +117,6 @@ func (o *options) addToManager(ctx context.Context, mgr manager.Manager) error {
 	controllerConfig := o.controllerOptions.Completed()
 	controllerConfig.Apply(&lifecycle.DefaultAddOptions.ControllerOptions)
 	controllerConfig.Apply(&healthcheck.DefaultAddOptions.ControllerOptions)
-	o.reconcileOptions.Completed().Apply(&lifecycle.DefaultAddOptions.IgnoreOperationAnnotation)
 	healthcheck.DefaultAddOptions.NodeDeadline = o.gpuNodeOptions.deadline
 	o.heartbeatOptions.Completed().Apply(&extensionsheartbeatcontroller.DefaultAddOptions)
 

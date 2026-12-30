@@ -118,32 +118,38 @@ func (c *installationCheck) Check(ctx context.Context, request types.NamespacedN
 	}
 
 	var waitingFor string
-	if installed {
+	switch {
+	case !installed && len(pools.Supported) > 0:
+		waitingFor = "The GPU Operator isn't installed yet. The next reconciliation of the Shoot installs it. If that has failed, the last errors of the Shoot say why."
+	// Without a supported or unknown pool, the operator is being removed. gardenlet reports it if that gets stuck.
+	case installed && (len(pools.Supported) > 0 || len(pools.Unknown) > 0):
 		if waitingFor, err = c.checkClusterPolicy(ctx); err != nil {
 			return nil, err
 		}
-		// gardenlet doesn't look at the ManagedResource while we report something, so it can't name this cause.
-		if message := applyError(managedResource); waitingFor != "" && message != "" {
-			waitingFor += " Gardener's resource manager reports an error: " + message
-		}
-	} else if len(pools.Supported) > 0 {
-		waitingFor = "The GPU Operator isn't installed yet. The next reconciliation of the Shoot installs it. If that has failed, the last errors of the Shoot say why."
 	}
 
-	if len(failures) == 0 && waitingFor == "" {
+	details := failures
+	if waitingFor != "" {
+		details = append(details, waitingFor)
+	}
+	if len(details) == 0 {
 		return &healthcheck.SingleCheckResult{Status: gardencorev1beta1.ConditionTrue}, nil
 	}
+	if installed {
+		// gardenlet doesn't look at the ManagedResource while we report something, so it can't name this error.
+		if message := applyError(managedResource); message != "" {
+			details = append(details, "Gardener's resource manager reports an error: "+message)
+		}
+	}
+	detail := strings.Join(details, " ")
 	if len(failures) == 0 {
 		return &healthcheck.SingleCheckResult{
 			Status:               gardencorev1beta1.ConditionProgressing,
-			Detail:               waitingFor,
+			Detail:               detail,
 			ProgressingThreshold: ptr.To(c.deadline),
 		}, nil
 	}
-	if waitingFor != "" {
-		failures = append(failures, waitingFor)
-	}
-	return &healthcheck.SingleCheckResult{Status: gardencorev1beta1.ConditionFalse, Detail: strings.Join(failures, " ")}, nil
+	return &healthcheck.SingleCheckResult{Status: gardencorev1beta1.ConditionFalse, Detail: detail}, nil
 }
 
 // findPoolsWithoutDriver returns the pools whose Garden Linux version isn't in our list. It leaves out a pool if one of
@@ -210,8 +216,7 @@ func (c *installationCheck) checkClusterPolicy(ctx context.Context) (string, err
 	return "", nil
 }
 
-// applyError returns why the resource manager couldn't apply our objects, or nothing. The resource manager stops at the
-// first object that fails and applies the ClusterPolicy last, so any failed first apply leaves the shoot without one.
+// applyError returns why the resource manager couldn't apply our objects, or nothing.
 func applyError(managedResource *resourcesv1alpha1.ManagedResource) string {
 	applied := v1beta1helper.GetCondition(managedResource.Status.Conditions, resourcesv1alpha1.ResourcesApplied)
 	if applied == nil {
