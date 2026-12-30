@@ -70,9 +70,9 @@ A was settled in the handover, before this design.
 | `github.com/gardener/gardener` and `.../pkg/apis` | v1.156.1, both required explicitly |
 | Go | 1.27.5 |
 | Shoot Kubernetes versions | 1.35 to 1.37 |
-| Oldest supported gardenlet | v1.147.0 |
+| Oldest supported gardenlet | v1.156.1, the version of `gardener/gardener` above. v0.1.0 still accepts v1.147.0. |
 
-Requiring only `gardener/gardener` resolves `pkg/apis` to v1.154.0, and the build fails. gardenlets older than v1.147.0 don't know the argument that our webhook adds, so the chart must refuse to install there.
+Requiring only `gardener/gardener` resolves `pkg/apis` to v1.154.0, and the build fails. Gardener's version skew policy doesn't allow an extension that uses a newer version of its library than the gardenlet, so the chart must refuse to install on older ones. Before v1.147.0, it couldn't work at all, because the resource manager doesn't know the argument that our webhook adds.
 
 ## Parts
 

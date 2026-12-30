@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -48,23 +49,34 @@ type values = map[string]any
 
 var _ = Describe("The chart", func() {
 	Describe("the oldest supported gardenlet", func() {
+		// Gardener's version skew policy: no extension may use a newer version of the extensions library than the gardenlet.
+		It("has the version of Gardener that we build against", func() {
+			goMod, err := os.ReadFile("../../go.mod")
+			Expect(err).NotTo(HaveOccurred())
+			match := regexp.MustCompile(`(?m)^\tgithub\.com/gardener/gardener (v\S+)$`).FindSubmatch(goMod)
+			Expect(match).To(HaveLen(2))
+
+			_, err = render(values{"gardener": values{"version": "v1.0.0"}})
+			Expect(err).To(MatchError(ContainSubstring("needs Gardener " + string(match[1]) + " or newer")))
+		})
+
 		DescribeTable("accepts", func(version string) {
 			objects, err := render(values{"gardener": values{"version": version}})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(objects).NotTo(BeEmpty())
 		},
-			Entry("the oldest one", "v1.147.0"),
-			Entry("the one that we build against", "v1.156.1"),
+			Entry("the oldest one", "v1.156.1"),
+			Entry("a newer patch", "v1.156.2"),
 			Entry("a development version", "v1.157.0-dev-abc123"),
 			Entry("no version, as in helm lint", ""),
 		)
 
 		DescribeTable("rejects", func(version string) {
 			_, err := render(values{"gardener": values{"version": version}})
-			Expect(err).To(MatchError(And(ContainSubstring("needs Gardener v1.147.0 or newer"), ContainSubstring(version))))
+			Expect(err).To(MatchError(And(ContainSubstring("needs Gardener v1.156.1 or newer"), ContainSubstring(version))))
 		},
-			Entry("the last patch before", "v1.146.9"),
-			Entry("a development version from before the release", "v1.147.0-dev-abc123"),
+			Entry("the last patch before", "v1.156.0"),
+			Entry("a development version from before the release", "v1.156.1-dev-abc123"),
 			Entry("a version with a smaller minor that has fewer digits", "v1.99.0"),
 		)
 	})

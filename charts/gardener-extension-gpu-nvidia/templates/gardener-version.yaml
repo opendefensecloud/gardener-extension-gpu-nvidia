@@ -2,12 +2,13 @@
 SPDX-FileCopyrightText: Contributors to the gardener-extension-gpu-nvidia project
 SPDX-License-Identifier: Apache-2.0
 
-Older versions of the resource manager don't know the flag that our webhook adds, so they would no longer start in any
-shoot with GPUs. The version is empty in "helm lint". A development version such as v1.147.0-dev counts as older than
-v1.147.0, because it may not have the flag yet.
+This is the version of Gardener in go.mod, and a test compares them: no extension may use a newer version of Gardener's
+library than the gardenlet. Before v1.147.0, shoots with GPUs would even break, because their resource manager doesn't
+know the flag that our webhook adds. The version is empty in "helm lint". A development version such as v1.156.1-dev counts
+as older than v1.156.1.
 */ -}}
 {{- with .Values.gardener.version }}
-{{- if lt ((semver .).Compare (semver "v1.147.0")) 0 }}
-{{- fail (printf "gardener-extension-gpu-nvidia needs Gardener v1.147.0 or newer, but the gardenlet has version %s" .) }}
+{{- if lt ((semver .).Compare (semver "v1.156.1")) 0 }}
+{{- fail (printf "gardener-extension-gpu-nvidia needs Gardener v1.156.1 or newer, but the gardenlet has version %s" .) }}
 {{- end }}
 {{- end }}
