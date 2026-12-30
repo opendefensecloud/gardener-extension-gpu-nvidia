@@ -1,5 +1,9 @@
+// SPDX-FileCopyrightText: 2020-2026 SAP SE or an SAP affiliate company and Gardenlinux contributors
 // SPDX-FileCopyrightText: Contributors to the gardener-extension-gpu-nvidia project
 // SPDX-License-Identifier: Apache-2.0
+//
+// The rule for Node Feature Discovery is copied from helm/gpu-operator-values.yaml in
+// github.com/gardenlinux/gardenlinux-nvidia-installer. Changed: written in Go. The rest is our own.
 
 package gpuoperator
 
@@ -19,7 +23,7 @@ import (
 const driverRepository = "ghcr.io/gardenlinux/gardenlinux-nvidia-installer/"
 
 // osVersionLabel is a template of Node Feature Discovery. The operator puts the OS version from this label into the tag
-// of the driver image, and the images for Garden Linux all end in "gardenlinux0". Copied from the installer's values.
+// of the driver image, and the images for Garden Linux all end in "gardenlinux0".
 const osVersionLabel = `{{ range .system.osrelease }}feature.node.kubernetes.io/system-os_release.VERSION_ID=0
 {{ end }}
 `
