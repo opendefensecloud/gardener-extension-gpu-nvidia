@@ -240,8 +240,7 @@ For each release:
    - the warning about real GPUs and Gardener landscapes, both in this README and in [hack/release/notes.md](hack/release/notes.md)
    - the version in the commands of this README and in [example/extension.yaml](example/extension.yaml)
 2. Push a tag on `main`, for example `v0.1.0`, or `v0.1.0-rc.1` for a pre-release. [release.yaml](.github/workflows/release.yaml) does the rest. If it fails after it has pushed an image or a chart, or if the fix needs a new commit, use a new tag.
-3. After the first one, make both packages on `ghcr.io` public.
-4. Raise the `-dev` version in `VERSION`, and in `Chart.yaml` and `values.yaml` of the chart.
+3. Raise the `-dev` version in `VERSION`, and in `Chart.yaml` and `values.yaml` of the chart.
 
 GitHub disables the [daily scan](.github/workflows/scan.yaml) after 60 days without activity in the repo. Somebody then has to switch it on again.
 
