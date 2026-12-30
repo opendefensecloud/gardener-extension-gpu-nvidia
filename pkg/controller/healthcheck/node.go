@@ -85,20 +85,16 @@ type brokenNode struct {
 func (c *nodeCheck) Check(ctx context.Context, request types.NamespacedName) (*healthcheck.SingleCheckResult, error) {
 	healthy := &healthcheck.SingleCheckResult{Status: gardencorev1beta1.ConditionTrue}
 
-	cluster, err := extensionscontroller.GetCluster(ctx, c.seed, request.Namespace)
+	cluster, pools, err := findPools(ctx, c.seed, request.Namespace)
 	if err != nil {
-		return nil, fmt.Errorf("can't read the Cluster %s: %w", request.Namespace, err)
-	}
-	pools, err := gpupool.Detect(cluster)
-	if err != nil {
-		return nil, fmt.Errorf("can't look for GPU pools: %w", err)
+		return nil, err
 	}
 	if len(pools.Supported) == 0 {
 		c.tracker.forget(request.Namespace)
 		return healthy, nil
 	}
 
-	gpuNodes, err := c.listNodes(ctx, selection.In, pools.Supported)
+	gpuNodes, err := listNodes(ctx, c.shoot, selection.In, pools.Supported)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +118,7 @@ func (c *nodeCheck) Check(ctx context.Context, request types.NamespacedName) (*h
 	if !allReady(gpuNodes) {
 		return healthy, nil
 	}
-	otherNodes, err := c.listNodes(ctx, selection.NotIn, pools.Supported)
+	otherNodes, err := listNodes(ctx, c.shoot, selection.NotIn, pools.Supported)
 	if err != nil {
 		return nil, err
 	}
@@ -152,8 +148,21 @@ func (c *nodeCheck) Check(ctx context.Context, request types.NamespacedName) (*h
 	}, nil
 }
 
+// findPools reads the Cluster from the seed and finds its GPU pools.
+func findPools(ctx context.Context, seed client.Client, namespace string) (*extensionscontroller.Cluster, gpupool.Result, error) {
+	cluster, err := extensionscontroller.GetCluster(ctx, seed, namespace)
+	if err != nil {
+		return nil, gpupool.Result{}, fmt.Errorf("can't read the Cluster %s: %w", namespace, err)
+	}
+	pools, err := gpupool.Detect(cluster)
+	if err != nil {
+		return nil, gpupool.Result{}, fmt.Errorf("can't look for GPU pools: %w", err)
+	}
+	return cluster, pools, nil
+}
+
 // listNodes lists the nodes that are in these pools (selection.In) or all others (selection.NotIn).
-func (c *nodeCheck) listNodes(ctx context.Context, operator selection.Operator, pools []gpupool.Pool) ([]corev1.Node, error) {
+func listNodes(ctx context.Context, shoot client.Client, operator selection.Operator, pools []gpupool.Pool) ([]corev1.Node, error) {
 	var names []string
 	for _, pool := range pools {
 		names = append(names, pool.Name)
@@ -164,22 +173,30 @@ func (c *nodeCheck) listNodes(ctx context.Context, operator selection.Operator, 
 	}
 
 	nodes := &corev1.NodeList{}
-	if err := c.shoot.List(ctx, nodes, client.MatchingLabelsSelector{Selector: labels.NewSelector().Add(*requirement)}); err != nil {
+	if err := shoot.List(ctx, nodes, client.MatchingLabelsSelector{Selector: labels.NewSelector().Add(*requirement)}); err != nil {
 		return nil, fmt.Errorf("can't list the nodes of the shoot: %w", err)
 	}
 	return nodes.Items, nil
 }
 
-// isForeign tells whether the shoot has the GPU Operator of somebody else and not ours.
-func (c *nodeCheck) isForeign(ctx context.Context, namespace string) (bool, error) {
-	err := c.seed.Get(ctx, client.ObjectKey{Namespace: namespace, Name: constants.ManagedResourceName}, &resourcesv1alpha1.ManagedResource{})
-	if err == nil {
+// isInstalled tells whether our ManagedResource exists. That doesn't mean that its objects are in the shoot already.
+func isInstalled(ctx context.Context, seed client.Client, namespace string) (bool, error) {
+	err := seed.Get(ctx, client.ObjectKey{Namespace: namespace, Name: constants.ManagedResourceName}, &resourcesv1alpha1.ManagedResource{})
+	if apierrors.IsNotFound(err) {
 		return false, nil
 	}
-	if !apierrors.IsNotFound(err) {
+	if err != nil {
 		return false, fmt.Errorf("can't read the ManagedResource %s: %w", constants.ManagedResourceName, err)
 	}
+	return true, nil
+}
 
+// isForeign tells whether the shoot has the GPU Operator of somebody else and not ours.
+func (c *nodeCheck) isForeign(ctx context.Context, namespace string) (bool, error) {
+	installed, err := isInstalled(ctx, c.seed, namespace)
+	if err != nil || installed {
+		return false, err
+	}
 	found, err := foreign.Find(ctx, c.shoot, namespace, false)
 	if err != nil {
 		return false, fmt.Errorf("can't look for another GPU Operator: %w", err)
@@ -213,14 +230,9 @@ func findBroken(cluster *extensionscontroller.Cluster, pools []gpupool.Pool, nod
 		if node.DeletionTimestamp != nil || hasCondition(node, nodeTerminating) {
 			continue
 		}
-		// While a pool changes its machine type, its old nodes still have the previous one.
 		pool := node.Labels[v1beta1constants.LabelWorkerPool]
-		expected, known := gpupool.MachineTypeGPUs(cluster, cmp.Or(node.Labels[corev1.LabelInstanceTypeStable], machineTypes[pool]))
-		if !known {
-			continue
-		}
-		offered := node.Status.Allocatable[constants.GPUResource]
-		if offered.Value() >= expected {
+		offered, expected, known := countGPUs(cluster, node, machineTypes[pool])
+		if !known || offered >= expected {
 			continue
 		}
 		broken = append(broken, brokenNode{
@@ -228,13 +240,22 @@ func findBroken(cluster *extensionscontroller.Cluster, pools []gpupool.Pool, nod
 			pool:     pool,
 			uid:      node.UID,
 			ready:    hasCondition(node, corev1.NodeReady),
-			offered:  offered.Value(),
+			offered:  offered,
 			expected: expected,
 		})
 	}
 	// A client with a cache returns the nodes in any order, and a changed message would update the condition.
 	slices.SortFunc(broken, func(a, b brokenNode) int { return cmp.Compare(a.name, b.name) })
 	return broken
+}
+
+// countGPUs returns how many GPUs a node offers and how many its machine type has. known is false if the CloudProfile
+// doesn't have the type.
+func countGPUs(cluster *extensionscontroller.Cluster, node corev1.Node, poolMachineType string) (offered, expected int64, known bool) {
+	// While a pool changes its machine type, its old nodes still have the previous one.
+	expected, known = gpupool.MachineTypeGPUs(cluster, cmp.Or(node.Labels[corev1.LabelInstanceTypeStable], poolMachineType))
+	allocatable := node.Status.Allocatable[constants.GPUResource]
+	return allocatable.Value(), expected, known
 }
 
 func readiness(nodes []brokenNode) map[types.UID]bool {

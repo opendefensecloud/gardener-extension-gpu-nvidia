@@ -21,14 +21,19 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	gomegatypes "github.com/onsi/gomega/types"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	testclock "k8s.io/utils/clock/testing"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
@@ -409,10 +414,7 @@ var _ = Describe("Node check", func() {
 	})
 
 	Describe("other installations", func() {
-		foreignPolicy := &metav1.PartialObjectMetadata{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "nvidia.com/v1", Kind: "ClusterPolicy"},
-			ObjectMeta: metav1.ObjectMeta{Name: "theirs"},
-		}
+		foreignPolicy := shootObject("ClusterPolicy", "", "theirs")
 
 		It("doesn't judge the nodes of another installation, and starts the time when it is gone", func(ctx SpecContext) {
 			shoot.installed = false
@@ -506,6 +508,8 @@ type testShoot struct {
 	nodes     []*corev1.Node
 	pods      []*corev1.Pod
 	others    []client.Object
+	// withoutCRDs makes the shoot answer as if it never had a GPU Operator.
+	withoutCRDs bool
 	// failing is the request that fails, written as in requests.
 	failing string
 	// reverse turns the order of the nodes around, as a client with a cache returns them in any order.
@@ -579,6 +583,10 @@ func (s *testShoot) shootClient() client.Client {
 	s.requests = nil
 	scheme := runtime.NewScheme()
 	Expect(corev1.AddToScheme(scheme)).To(Succeed())
+	Expect(appsv1.AddToScheme(scheme)).To(Succeed())
+	// Otherwise the fake client can only list these kinds if it holds nothing but their metadata.
+	scheme.AddKnownTypeWithName(schema.GroupVersionKind{Group: "nvidia.com", Version: "v1", Kind: "ClusterPolicyList"}, &unstructured.UnstructuredList{})
+	scheme.AddKnownTypeWithName(schema.GroupVersionKind{Group: "nvidia.com", Version: "v1alpha1", Kind: "GPUClusterList"}, &unstructured.UnstructuredList{})
 
 	builder := fake.NewClientBuilder().WithScheme(scheme).WithObjects(s.others...)
 	for _, n := range s.nodes {
@@ -587,7 +595,25 @@ func (s *testShoot) shootClient() client.Client {
 	for _, p := range s.pods {
 		builder.WithObjects(p.DeepCopy())
 	}
+	answer := func(kind, request string) error {
+		s.requests = append(s.requests, request)
+		if s.failing == request {
+			return errServer
+		}
+		if s.withoutCRDs && slices.Contains([]string{"ClusterPolicy", "ClusterPolicyList", "GPUClusterList"}, kind) {
+			version := schema.GroupVersion{Group: "nvidia.com", Version: "v1"}
+			return &apiutil.ErrResourceDiscoveryFailed{version: &meta.NoResourceMatchError{PartialResource: version.WithResource("")}}
+		}
+		return nil
+	}
 	return builder.WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, object client.Object, opts ...client.GetOption) error {
+			kind := object.GetObjectKind().GroupVersionKind().Kind
+			if err := answer(kind, "get "+kind+" "+key.Name); err != nil {
+				return err
+			}
+			return c.Get(ctx, key, object, opts...)
+		},
 		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
 			kind := reflect.TypeOf(list).Elem().Name()
 			if metadata, ok := list.(*metav1.PartialObjectMetadataList); ok {
@@ -597,9 +623,8 @@ func (s *testShoot) shootClient() client.Client {
 			if options := (&client.ListOptions{}).ApplyOptions(opts); options.LabelSelector != nil {
 				request += " " + options.LabelSelector.String()
 			}
-			s.requests = append(s.requests, request)
-			if s.failing == request {
-				return errServer
+			if err := answer(kind, request); err != nil {
+				return err
 			}
 
 			if err := c.List(ctx, list, opts...); err != nil {
