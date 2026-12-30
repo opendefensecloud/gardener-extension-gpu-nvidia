@@ -46,6 +46,19 @@ jobs:
       - name: Check that every listed OS version has its driver image
         run: go run ./hack/osversions --check
 
+  chart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - name: Lint and render the chart
+        run: make chart
+
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 30

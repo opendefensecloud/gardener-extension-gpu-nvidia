@@ -30,6 +30,12 @@ lint: ## Check style and formatting.
 vuln: ## Look for known vulnerabilities in the code that we call.
 	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
+.PHONY: chart
+chart: ## Check the chart and render it with one and two replicas. This needs Helm, but no cluster.
+	helm lint --strict charts/$(NAME)
+	helm template charts/$(NAME) --set replicaCount=1 > /dev/null
+	helm template charts/$(NAME) --set replicaCount=2 > /dev/null
+
 .PHONY: image
 image: ## Build the image for the local platform and load it into Docker.
 	docker buildx build --load --build-arg EFFECTIVE_VERSION=$(EFFECTIVE_VERSION) -t $(IMAGE):$(EFFECTIVE_VERSION) .

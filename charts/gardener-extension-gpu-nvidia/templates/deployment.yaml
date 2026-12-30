@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: Contributors to the Gardener project
+# SPDX-FileCopyrightText: Contributors to the gardener-extension-gpu-nvidia project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Copied from github.com/gardener/gardener-extension-registry-cache. Changed: names, no configuration file, no metrics,
+# a directory for the certificate of the webhook, and a stricter security context.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "labels" . | nindent 4 }}
+    # Gardener's webhook for high availability spreads the pods over nodes and zones.
+    high-availability-config.resources.gardener.cloud/type: server
+  annotations:
+    # Without this, that webhook sets its own number of replicas.
+    high-availability-config.resources.gardener.cloud/replicas: {{ .Values.replicaCount | quote }}
+spec:
+  revisionHistoryLimit: 2
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "labels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "labels" . | nindent 8 }}
+        networking.gardener.cloud/to-dns: allowed
+        networking.gardener.cloud/to-runtime-apiserver: allowed
+        networking.resources.gardener.cloud/to-all-shoots-kube-apiserver-tcp-443: allowed
+    spec:
+      priorityClassName: gardener-system-900
+      serviceAccountName: {{ include "name" . }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: {{ include "name" . }}
+        image: {{ .Values.image.repository }}:{{ .Values.image.tag }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        args:
+        - --leader-election-namespace={{ .Release.Namespace }}
+        - --heartbeat-namespace={{ .Release.Namespace }}
+        - --heartbeat-renew-interval-seconds={{ .Values.controllers.heartbeat.renewIntervalSeconds }}
+        - --max-concurrent-reconciles={{ .Values.controllers.concurrentSyncs }}
+        - --gpu-node-deadline={{ .Values.gpuNodeDeadline }}
+        - --webhook-config-namespace={{ .Release.Namespace }}
+        - --webhook-config-service-port={{ .Values.webhookConfig.servicePort }}
+        - --webhook-config-server-port={{ .Values.webhookConfig.serverPort }}
+        - --webhook-config-cert-dir=/var/run/webhook-certificate
+        - --health-bind-address=:{{ include "healthPort" . }}
+        - --metrics-bind-address=0
+        - --log-level={{ .Values.logLevel }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: {{ include "healthPort" . }}
+          initialDelaySeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: {{ include "healthPort" . }}
+          initialDelaySeconds: 5
+        ports:
+        - name: webhook-server
+          containerPort: {{ .Values.webhookConfig.serverPort }}
+          protocol: TCP
+        {{- with .Values.resources }}
+        resources:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        volumeMounts:
+        - name: webhook-certificate
+          mountPath: /var/run/webhook-certificate
+      volumes:
+      - name: webhook-certificate
+        emptyDir: {}

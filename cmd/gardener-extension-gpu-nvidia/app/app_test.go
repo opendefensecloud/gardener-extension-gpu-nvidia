@@ -4,6 +4,8 @@
 package app_test
 
 import (
+	"time"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -18,9 +20,20 @@ var _ = Describe("NewCommand", func() {
 		Expect(cmd.Flags().Lookup("version")).NotTo(BeNil())
 	})
 
-	It("offers the heartbeat controller, without which gardenlet reports the Shoot's conditions as Unknown", func() {
-		cmd := app.NewCommand()
-		Expect(cmd.Flags().Lookup("controllers").DefValue).To(ContainSubstring("heartbeat"))
-		Expect(cmd.Flags().Lookup("heartbeat-renew-interval-seconds").DefValue).To(Equal("30"))
+	It("runs all controllers by default", func() {
+		controllers, err := app.NewCommand().Flags().GetStringSlice("controllers")
+		Expect(err).NotTo(HaveOccurred())
+		// Without the heartbeat, gardenlet reports the Shoot's conditions as Unknown.
+		Expect(controllers).To(ConsistOf("heartbeat", "gpu-nvidia-lifecycle", "gpu-nvidia-healthcheck"))
+	})
+
+	It("renews the heartbeat well within the 5 minutes that gardenlet waits for it", func() {
+		Expect(app.NewCommand().Flags().Lookup("heartbeat-renew-interval-seconds").DefValue).To(Equal("30"))
+	})
+
+	It("gives GPU nodes 15 minutes by default", func() {
+		deadline, err := app.NewCommand().Flags().GetDuration("gpu-node-deadline")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(deadline).To(Equal(15 * time.Minute))
 	})
 })
