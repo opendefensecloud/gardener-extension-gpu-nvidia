@@ -3,14 +3,17 @@ module github.com/opendefensecloud/gardener-extension-gpu-nvidia
 go 1.27.5
 
 require (
+	github.com/andybalholm/brotli v1.3.0
 	github.com/gardener/gardener v1.156.1
 	github.com/gardener/gardener/pkg/apis v1.156.1
 	github.com/onsi/ginkgo/v2 v2.34.0
 	github.com/onsi/gomega v1.44.0
 	github.com/spf13/cobra v1.10.2
+	helm.sh/helm/v4 v4.3.2
 	k8s.io/api v0.37.4
 	k8s.io/apimachinery v0.37.4
 	k8s.io/component-base v0.37.4
+	k8s.io/pod-security-admission v0.37.4
 	k8s.io/utils v0.0.0-20261023123148-ca04ba58ecab
 	sigs.k8s.io/controller-runtime v0.25.3
 	sigs.k8s.io/yaml v1.6.0
@@ -206,7 +209,6 @@ require (
 	gopkg.in/inf.v0 v0.9.1 // indirect
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
-	helm.sh/helm/v4 v4.3.2 // indirect
 	istio.io/api v1.32.0 // indirect
 	istio.io/client-go v1.32.0 // indirect
 	k8s.io/apiextensions-apiserver v0.37.4 // indirect
@@ -218,7 +220,6 @@ require (
 	k8s.io/kube-openapi v0.0.0-20260821135717-be32def86098 // indirect
 	k8s.io/kubelet v0.37.4 // indirect
 	k8s.io/metrics v0.37.4 // indirect
-	k8s.io/pod-security-admission v0.37.4 // indirect
 	k8s.io/streaming v0.37.4 // indirect
 	sigs.k8s.io/gateway-api v1.6.1 // indirect
 	sigs.k8s.io/json v0.0.0-20260909141634-11ed52e25bc5 // indirect
