@@ -21,5 +21,6 @@ spec:
   resources:
   - kind: Extension
     type: gpu-nvidia
-    # Switches the extension on for all shoots. It does nothing in shoots without GPU workers.
+    # Switches the extension on for all shoots. Nothing is installed without GPU workers, but an outage of this extension
+    # then blocks the reconciliation of every shoot that has workers.
     # autoEnable: [shoot]
