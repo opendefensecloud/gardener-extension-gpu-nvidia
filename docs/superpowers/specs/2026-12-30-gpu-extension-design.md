@@ -1,6 +1,6 @@
 # Design: Gardener extension for NVIDIA GPUs
 
-Status: draft for approval, 2026-12-30.
+Status: approved by the maintainer on 2026-12-30.
 
 This design builds on the [handover](../../handoffs/2026-12-30-gpu-extension-handover.md) and answers its nine open decisions. Where the two differ, this document applies.
 
