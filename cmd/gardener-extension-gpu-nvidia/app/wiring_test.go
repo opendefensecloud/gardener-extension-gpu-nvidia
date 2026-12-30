@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"time"
 
-	extensionscontroller "github.com/gardener/gardener/extensions/pkg/controller"
 	extensionscmdcontroller "github.com/gardener/gardener/extensions/pkg/controller/cmd"
 	extensionsheartbeatcontroller "github.com/gardener/gardener/extensions/pkg/controller/heartbeat"
 	resourcesv1alpha1 "github.com/gardener/gardener/pkg/apis/resources/v1alpha1"
@@ -61,6 +60,15 @@ var _ = Describe("The options", func() {
 		Entry("negative", "-15m"),
 	)
 
+	It("create a manager that knows every type without a client cache", func() {
+		Expect(complete("--leader-election=false", "--metrics-bind-address=0", "--health-bind-address=0")).To(Succeed())
+
+		// These are the options that the command uses. The real client looks up the kind of each type, and fails if the
+		// scheme doesn't know it. It doesn't connect to the API server for that.
+		_, err := manager.New(&rest.Config{Host: "http://127.0.0.1:1"}, opts.completedManagerOptions())
+		Expect(err).NotTo(HaveOccurred())
+	})
+
 	It("reach the controllers, the webhook and the checks", func(ctx SpecContext) {
 		DeferCleanup(test.WithVars(
 			&lifecycle.DefaultAddOptions, lifecycle.DefaultAddOptions,
@@ -79,13 +87,12 @@ var _ = Describe("The options", func() {
 		// Nothing here talks to an API server, and the manager is never started.
 		mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{appsv1.SchemeGroupVersion})
 		mapper.Add(appsv1.SchemeGroupVersion.WithKind("Deployment"), meta.RESTScopeNamespace)
-		seed := fake.NewClientBuilder().WithScheme(extensionscontroller.ExtensionsScheme).WithRESTMapper(mapper).Build()
 		managerOptions := opts.completedManagerOptions()
+		seed := fake.NewClientBuilder().WithScheme(managerOptions.Scheme).WithRESTMapper(mapper).Build()
 		managerOptions.LeaderElection = false
 		managerOptions.HealthProbeBindAddress = "0"
 		managerOptions.Metrics = metricsserver.Options{BindAddress: "0"}
 		managerOptions.Controller = controllerconfig.Controller{SkipNameValidation: ptr.To(true)}
-		managerOptions.Scheme = seed.Scheme()
 		managerOptions.MapperProvider = func(*rest.Config, *http.Client) (meta.RESTMapper, error) { return mapper, nil }
 		var clientOptions client.Options
 		managerOptions.NewClient = func(_ *rest.Config, options client.Options) (client.Client, error) {
@@ -93,7 +100,7 @@ var _ = Describe("The options", func() {
 			return seed, nil
 		}
 		managerOptions.NewCache = func(*rest.Config, cache.Options) (cache.Cache, error) {
-			return &informertest.FakeInformers{Scheme: seed.Scheme()}, nil
+			return &informertest.FakeInformers{Scheme: managerOptions.Scheme}, nil
 		}
 		inner, err := manager.New(&rest.Config{}, managerOptions)
 		Expect(err).NotTo(HaveOccurred())

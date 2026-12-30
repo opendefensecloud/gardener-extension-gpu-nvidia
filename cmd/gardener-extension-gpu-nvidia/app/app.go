@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Copied from github.com/gardener/gardener-extension-registry-cache. Changed: names, the types without a client
-// cache, no configuration file, and our own controllers and webhook.
+// cache, the scheme is set before the manager is created, no configuration file, and our own controllers and webhook.
 
 // Package app contains the command that runs the extension.
 package app
@@ -94,6 +94,8 @@ func (o *options) run(ctx context.Context) error {
 
 func (o *options) completedManagerOptions() manager.Options {
 	opts := o.managerOptions.Completed().Options()
+	// The manager's client looks up the kinds below as soon as it is created. Adding them to the scheme later is too late.
+	opts.Scheme = extensionscontroller.ExtensionsScheme
 	// Read these live. A cache would hold all of them in the seed, and would need the right to list and watch them. It
 	// could also miss a ManagedResource that we just created, and then Delete would leave the GPU Operator behind.
 	opts.Client = client.Options{
@@ -112,10 +114,6 @@ func (o *options) completedManagerOptions() manager.Options {
 
 // addToManager adds everything that runs in the manager.
 func (o *options) addToManager(ctx context.Context, mgr manager.Manager) error {
-	if err := extensionscontroller.AddToScheme(mgr.GetScheme()); err != nil {
-		return fmt.Errorf("could not update manager scheme: %w", err)
-	}
-
 	controllerConfig := o.controllerOptions.Completed()
 	controllerConfig.Apply(&lifecycle.DefaultAddOptions.ControllerOptions)
 	controllerConfig.Apply(&healthcheck.DefaultAddOptions.ControllerOptions)
