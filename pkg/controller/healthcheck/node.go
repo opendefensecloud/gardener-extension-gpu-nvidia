@@ -179,22 +179,24 @@ func listNodes(ctx context.Context, shoot client.Client, operator selection.Oper
 	return nodes.Items, nil
 }
 
-// isInstalled tells whether our ManagedResource exists. That doesn't mean that its objects are in the shoot already.
-func isInstalled(ctx context.Context, seed client.Client, namespace string) (bool, error) {
-	err := seed.Get(ctx, client.ObjectKey{Namespace: namespace, Name: constants.ManagedResourceName}, &resourcesv1alpha1.ManagedResource{})
+// findManagedResource returns our ManagedResource, or nil if we haven't installed the operator. If it exists, its objects
+// may still be missing in the shoot.
+func findManagedResource(ctx context.Context, seed client.Client, namespace string) (*resourcesv1alpha1.ManagedResource, error) {
+	managedResource := &resourcesv1alpha1.ManagedResource{}
+	err := seed.Get(ctx, client.ObjectKey{Namespace: namespace, Name: constants.ManagedResourceName}, managedResource)
 	if apierrors.IsNotFound(err) {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("can't read the ManagedResource %s: %w", constants.ManagedResourceName, err)
+		return nil, fmt.Errorf("can't read the ManagedResource %s: %w", constants.ManagedResourceName, err)
 	}
-	return true, nil
+	return managedResource, nil
 }
 
 // isForeign tells whether the shoot has the GPU Operator of somebody else and not ours.
 func (c *nodeCheck) isForeign(ctx context.Context, namespace string) (bool, error) {
-	installed, err := isInstalled(ctx, c.seed, namespace)
-	if err != nil || installed {
+	managedResource, err := findManagedResource(ctx, c.seed, namespace)
+	if err != nil || managedResource != nil {
 		return false, err
 	}
 	found, err := foreign.Find(ctx, c.shoot, namespace, false)

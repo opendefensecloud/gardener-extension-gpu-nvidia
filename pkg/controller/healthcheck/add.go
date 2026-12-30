@@ -61,7 +61,8 @@ func AddToManager(_ context.Context, mgr manager.Manager) error {
 // to.
 //
 // The library's CheckManagedResource isn't among them, because gardenlet already checks every ManagedResource of a shoot
-// for SystemComponentsHealthy. With both, the same problem would only get another text.
+// for SystemComponentsHealthy. But it only does so if no extension reports a problem there. So if the operator doesn't
+// work, the installation check itself adds the error of the resource manager to its message.
 func registration(options AddOptions) (healthcheck.DefaultAddArgs, []healthcheck.ConditionTypeToHealthCheck) {
 	args := healthcheck.DefaultAddArgs{
 		Controller:        options.ControllerOptions,

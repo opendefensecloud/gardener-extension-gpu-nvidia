@@ -13,8 +13,10 @@ import (
 
 	extensionscontroller "github.com/gardener/gardener/extensions/pkg/controller"
 	"github.com/gardener/gardener/extensions/pkg/controller/healthcheck"
+	v1beta1helper "github.com/gardener/gardener/pkg/api/core/v1beta1/helper"
 	gardencorev1beta1 "github.com/gardener/gardener/pkg/apis/core/v1beta1"
 	v1beta1constants "github.com/gardener/gardener/pkg/apis/core/v1beta1/constants"
+	resourcesv1alpha1 "github.com/gardener/gardener/pkg/apis/resources/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -77,10 +79,11 @@ func (c *installationCheck) Check(ctx context.Context, request types.NamespacedN
 	if err != nil {
 		return nil, err
 	}
-	installed, err := isInstalled(ctx, c.seed, request.Namespace)
+	managedResource, err := findManagedResource(ctx, c.seed, request.Namespace)
 	if err != nil {
 		return nil, err
 	}
+	installed := managedResource != nil
 	if !installed && len(pools.Supported) == 0 && len(pools.Unsupported) == 0 {
 		return &healthcheck.SingleCheckResult{Status: gardencorev1beta1.ConditionTrue}, nil
 	}
@@ -118,6 +121,10 @@ func (c *installationCheck) Check(ctx context.Context, request types.NamespacedN
 	if installed {
 		if waitingFor, err = c.checkClusterPolicy(ctx); err != nil {
 			return nil, err
+		}
+		// gardenlet doesn't look at the ManagedResource while we report something, so it can't name this cause.
+		if message := applyError(managedResource); waitingFor != "" && message != "" {
+			waitingFor += " Gardener's resource manager reports an error: " + message
 		}
 	} else if len(pools.Supported) > 0 {
 		waitingFor = "The GPU Operator isn't installed yet. The next reconciliation of the Shoot installs it. If that has failed, the last errors of the Shoot say why."
@@ -201,6 +208,20 @@ func (c *installationCheck) checkClusterPolicy(ctx context.Context) (string, err
 		return fmt.Sprintf("The GPU Operator hasn't processed its ClusterPolicy yet. Its pod may not be running in the namespace %s.", constants.OperatorNamespace), nil
 	}
 	return "", nil
+}
+
+// applyError returns why the resource manager couldn't apply our objects, or nothing. The resource manager stops at the
+// first object that fails and applies the ClusterPolicy last, so any failed first apply leaves the shoot without one.
+func applyError(managedResource *resourcesv1alpha1.ManagedResource) string {
+	applied := v1beta1helper.GetCondition(managedResource.Status.Conditions, resourcesv1alpha1.ResourcesApplied)
+	if applied == nil {
+		return ""
+	}
+	// While it tries again, the status is Progressing, but the reason and the message are still those of the failure.
+	if applied.Status == gardencorev1beta1.ConditionFalse || applied.Reason == resourcesv1alpha1.ConditionApplyFailed {
+		return applied.Message
+	}
+	return ""
 }
 
 // describeUnsupported names the unsupported pools, and warns if there are supported ones, too.

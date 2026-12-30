@@ -505,9 +505,11 @@ type testShoot struct {
 	machineTypes []gardencorev1beta1.MachineType
 	// installed tells whether our ManagedResource exists.
 	installed bool
-	nodes     []*corev1.Node
-	pods      []*corev1.Pod
-	others    []client.Object
+	// applied is the condition ResourcesApplied of our ManagedResource. It is empty until the resource manager sets it.
+	applied gardencorev1beta1.Condition
+	nodes   []*corev1.Node
+	pods    []*corev1.Pod
+	others  []client.Object
 	// withoutCRDs makes the shoot answer as if it never had a GPU Operator.
 	withoutCRDs bool
 	// failing is the request that fails, written as in requests.
@@ -561,7 +563,15 @@ func (s *testShoot) seedClient() client.Client {
 	}
 	objects := []client.Object{cluster}
 	if s.installed {
-		objects = append(objects, &resourcesv1alpha1.ManagedResource{ObjectMeta: metav1.ObjectMeta{Namespace: s.namespace, Name: "extension-gpu-nvidia"}})
+		managedResource := &resourcesv1alpha1.ManagedResource{ObjectMeta: metav1.ObjectMeta{Namespace: s.namespace, Name: "extension-gpu-nvidia"}}
+		if s.applied.Status != "" {
+			s.applied.Type = resourcesv1alpha1.ResourcesApplied
+			managedResource.Status.Conditions = []gardencorev1beta1.Condition{
+				{Type: resourcesv1alpha1.ResourcesHealthy, Status: gardencorev1beta1.ConditionFalse, Reason: "Other", Message: "another condition"},
+				s.applied,
+			}
+		}
+		objects = append(objects, managedResource)
 	}
 
 	return fake.NewClientBuilder().

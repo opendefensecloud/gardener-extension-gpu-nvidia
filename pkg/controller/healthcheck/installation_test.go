@@ -275,6 +275,63 @@ var _ = Describe("Installation check", func() {
 		})
 	})
 
+	Describe("a failed apply of our objects", func() {
+		const applyError = `error during apply of object "v1/ServiceAccount/gpu-operator/gpu-operator": admission webhook "policy.example.com" denied the request`
+
+		BeforeEach(func() {
+			shoot.others = nil
+			shoot.applied = gardencorev1beta1.Condition{Status: gardencorev1beta1.ConditionFalse, Reason: "ApplyFailed", Message: applyError}
+		})
+
+		// gardenlet doesn't look at the ManagedResource while we report something, so nobody else would name the cause.
+		DescribeTable("is named as the cause if the operator doesn't work", func(ctx SpecContext, expected string, others ...client.Object) {
+			shoot.others = others
+			expectProgressing(ctx, expected, applyError)
+		},
+			Entry("no ClusterPolicy", missingPolicy),
+			Entry("a ClusterPolicy without a state", unprocessedPolicy, ourPolicy("")),
+			Entry("an error of the operator", "state-driver: broken", ourPolicy("notReady", failure("ReconcileFailed", "state-driver: broken")...)),
+		)
+
+		It("is named in a shoot without the CRDs, too", func(ctx SpecContext) {
+			shoot.withoutCRDs = true
+			expectProgressing(ctx, missingPolicy, applyError)
+		})
+
+		It("is still named while the resource manager tries again", func(ctx SpecContext) {
+			shoot.applied.Status = gardencorev1beta1.ConditionProgressing
+			expectProgressing(ctx, missingPolicy, applyError)
+		})
+
+		It("is named if it has another reason", func(ctx SpecContext) {
+			shoot.applied.Reason = "CannotReadSecret"
+			shoot.applied.Message = `secrets "gpu-operator" not found`
+			expectProgressing(ctx, missingPolicy, shoot.applied.Message)
+		})
+
+		It("is named together with other problems", func(ctx SpecContext) {
+			shoot.workers = []gardencorev1beta1.Worker{unlistedPool}
+			expectBroken(ctx, unlistedVersion, missingPolicy, applyError)
+		})
+
+		It("is left to gardenlet if the operator works", func(ctx SpecContext) {
+			shoot.others = []client.Object{ourPolicy("ready")}
+			expectHealthy(ctx)
+		})
+
+		DescribeTable("isn't assumed", func(ctx SpecContext, status gardencorev1beta1.ConditionStatus, reason, message string) {
+			shoot.applied = gardencorev1beta1.Condition{Status: status, Reason: reason, Message: message}
+			result, err := shoot.run(ctx, check)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Detail).To(HaveSuffix(missingPolicy + "."))
+		},
+			Entry("before the first apply", gardencorev1beta1.ConditionStatus(""), "", ""),
+			Entry("during the first apply", gardencorev1beta1.ConditionProgressing, "ApplyProgressing", "The resources are currently being reconciled."),
+			Entry("after an apply", gardencorev1beta1.ConditionTrue, "ApplySucceeded", "All resources are applied."),
+			Entry("during the removal", gardencorev1beta1.ConditionProgressing, "DeletionPending", "The resources are currently being deleted."),
+		)
+	})
+
 	Describe("several problems", func() {
 		BeforeEach(func() {
 			shoot.others = []client.Object{ourPolicy("notReady", failure("ReconcileFailed", "broken")...)}

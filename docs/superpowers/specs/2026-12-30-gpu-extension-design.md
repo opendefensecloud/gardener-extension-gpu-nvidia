@@ -111,7 +111,7 @@ The steps run in this order:
 4. **Our ManagedResource is still being deleted:** return a plain error. gardenlet retries.
 5. **The resource manager lacks our namespace argument:** return a plain error. The retry redeploys it, and then the webhook adds the argument. This covers the moment right after the extension was first installed on a seed.
 6. **Our ManagedResource doesn't exist yet:** look for a foreign installation. If there is one, install nothing and return success.
-7. **Write the ManagedResource.** Don't wait for it to be applied or healthy *(author's call)*: a new shoot has no nodes yet, and a failed apply already shows in the Shoot's status.
+7. **Write the ManagedResource.** Don't wait for it to be applied or healthy *(author's call)*: a new shoot has no nodes yet, and a failed apply still reaches the Shoot's status, through gardenlet or through our installation check (see [Health](#health)).
 
 Steps 4 and 5 *(author's call)* stop the Shoot's reconcile until a retry succeeds, and the user sees a failed operation for that time. Both clear up without help. Step 4 only happens when a GPU pool returns shortly after the last one was removed.
 
@@ -208,7 +208,7 @@ All rows are evaluated, the messages are joined, and the worst status wins:
 - **`OperandNotReady` isn't reported,** because it is normal after every chart update. The node check covers what matters.
 - **After ours is installed,** only a second `ClusterPolicy` or a `GPUCluster` that isn't ours counts as foreign.
 - **With a foreign installation and none of ours,** the node check reports `True` *(author's call)*, because those nodes aren't ours to judge.
-- **`CheckManagedResource` isn't registered,** because gardenlet already checks every ManagedResource of a shoot.
+- **`CheckManagedResource` isn't registered,** because gardenlet already checks every ManagedResource of a shoot. But it stops at the first extension condition that isn't `True`, so our message would hide a failed apply. A failed first apply always leaves the `ClusterPolicy` missing, because the resource manager stops at the first error and applies the `ClusterPolicy` last. So whenever the `ClusterPolicy` row applies and the ManagedResource's condition `ResourcesApplied` reports a failure, the check adds that error to its message. The status stays as in the table.
 - **The heartbeat controller is required.** Without a heartbeat for 5 minutes, gardenlet sets the conditions of these shoots to `Unknown`.
 
 ### Not covered
