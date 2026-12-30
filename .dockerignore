@@ -1,0 +1,9 @@
+# Send only what the build needs.
+**
+
+!cmd/
+!pkg/
+!go.mod
+!go.sum
+!Makefile
+!VERSION

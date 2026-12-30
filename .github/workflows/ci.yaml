@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Check that go.mod is tidy
+        run: go mod tidy -diff
+      - name: Lint
+        run: make lint
+      - name: Unit tests
+        run: make test
+      - name: Look for known vulnerabilities
+        run: make vuln
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set the version
+        run: echo "EFFECTIVE_VERSION=$(cat VERSION)-${GITHUB_SHA}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # One build per platform, because Docker can't load an image for several platforms at once.
+      - name: Build for linux/amd64
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          build-args: EFFECTIVE_VERSION=${{ env.EFFECTIVE_VERSION }}
+          load: true
+          tags: gardener-extension-gpu-nvidia:amd64
+      - name: Build for linux/arm64
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/arm64
+          build-args: EFFECTIVE_VERSION=${{ env.EFFECTIVE_VERSION }}
+          load: true
+          tags: gardener-extension-gpu-nvidia:arm64
+
+      - name: Run the image
+        run: |
+          output="$(docker run --rm gardener-extension-gpu-nvidia:amd64 --version)"
+          echo "$output"
+          grep --quiet --fixed-strings "$EFFECTIVE_VERSION" <<< "$output"
+
+      - name: Scan linux/amd64
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: gardener-extension-gpu-nvidia:amd64
+          only-fixed: false
+          severity-cutoff: negligible
+          output-format: json
+          output-file: grype-amd64.json
+      - name: Scan linux/arm64
+        if: ${{ !cancelled() }}
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: gardener-extension-gpu-nvidia:arm64
+          only-fixed: false
+          severity-cutoff: negligible
+          output-format: json
+          output-file: grype-arm64.json
+      # The cutoff above ignores findings of unknown severity, and the JSON output isn't in the log.
+      - name: List all findings and fail if there is one
+        if: ${{ !cancelled() }}
+        run: |
+          jq -r '.matches[] | [.vulnerability.severity, .vulnerability.id, .artifact.name, .artifact.version] | @tsv' grype-amd64.json grype-arm64.json
+          jq -e -s 'length == 2 and all(.[]; .matches == [])' grype-amd64.json grype-arm64.json

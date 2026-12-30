@@ -1,0 +1,7 @@
+/bin/
+*.coverprofile
+
+.DS_Store
+.idea/
+.vscode/
+*~
