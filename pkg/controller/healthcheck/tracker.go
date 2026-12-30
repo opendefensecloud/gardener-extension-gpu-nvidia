@@ -14,15 +14,17 @@ import (
 // forgetAfter is how long the tracker keeps a shoot that isn't checked anymore, for example because it was deleted.
 const forgetAfter = 24 * time.Hour
 
-// tracker remembers since when nodes don't offer all their GPUs. Checks of several shoots can use it at the same time.
+// tracker remembers since when something is broken in a shoot. Each check uses it for one kind of problem: nodes that don't
+// offer all their GPUs, nodes whose machine type is unknown, or an installation that doesn't work yet. Checks of several
+// shoots can use it at the same time.
 type tracker struct {
 	mutex sync.Mutex
-	// shoots has the namespaces of the control planes as keys, and only holds shoots with broken nodes.
+	// shoots has the namespaces of the control planes as keys, and only holds shoots where something is broken.
 	shoots map[string]trackedShoot
 }
 
 type trackedShoot struct {
-	// since is keyed by UID, because a new node can have the name of an old one. It is replaced and never changed, so
+	// since is keyed by UID, because a new object can have the name of an old one. It is replaced and never changed, so
 	// it can be read without the lock.
 	since     map[types.UID]time.Time
 	updatedAt time.Time
@@ -32,18 +34,18 @@ func newTracker() *tracker {
 	return &tracker{shoots: map[string]trackedShoot{}}
 }
 
-// update takes all broken nodes of a shoot and whether they are ready, and returns since when they are broken. The time
-// starts when a broken node is ready, and then runs until the node isn't among the broken ones anymore. Nodes whose time
-// hasn't started aren't in the result.
+// update takes all broken objects of a shoot and whether their time may start, and returns since when they are broken. For
+// a node, the time may start once it is ready. It then runs until the object isn't among the broken ones anymore. Objects
+// whose time hasn't started aren't in the result.
 func (t *tracker) update(shoot string, now time.Time, broken map[types.UID]bool) map[types.UID]time.Time {
 	t.mutex.Lock()
 	defer t.mutex.Unlock()
 
 	since := map[types.UID]time.Time{}
-	for uid, ready := range broken {
+	for uid, mayStart := range broken {
 		if start, ok := t.shoots[shoot].since[uid]; ok {
 			since[uid] = start
-		} else if ready {
+		} else if mayStart {
 			since[uid] = now
 		}
 	}
@@ -57,7 +59,7 @@ func (t *tracker) update(shoot string, now time.Time, broken map[types.UID]bool)
 	return since
 }
 
-// forget drops all nodes of a shoot.
+// forget drops everything of a shoot.
 func (t *tracker) forget(shoot string) {
 	t.mutex.Lock()
 	defer t.mutex.Unlock()

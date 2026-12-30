@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -21,13 +22,17 @@ import (
 //go:embed notes.md
 var notesTemplate string
 
-var digestFormat = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+var (
+	digestFormat   = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	gardenerModule = regexp.MustCompile(`(?m)^(?:\t|require )github\.com/gardener/gardener (v\S+)`)
+)
 
 // notes returns the release notes as Markdown.
 func notes(repo string, args []string) (string, error) {
 	var data struct {
 		Tag, ImageDigest, AMD64Digest, ARM64Digest, ChartDigest string
-		GPUOperator, Driver, Installer, OSVersions, Exceptions  string
+		Gardener, GPUOperator, Driver, Installer, OSVersions    string
+		Exceptions                                              string
 	}
 
 	flags := flag.NewFlagSet("notes", flag.ContinueOnError)
@@ -58,6 +63,9 @@ func notes(repo string, args []string) (string, error) {
 	data.Installer = osversions.Installer()
 	data.OSVersions = strings.Join(osversions.Supported(), ", ")
 	var err error
+	if data.Gardener, err = gardenerVersion(repo); err != nil {
+		return "", err
+	}
 	if data.GPUOperator, err = gpuOperatorVersion(repo); err != nil {
 		return "", err
 	}
@@ -76,6 +84,20 @@ func notes(repo string, args []string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(text.String()), nil
+}
+
+// gardenerVersion returns the version of Gardener in go.mod. The tests on kind use the same one.
+func gardenerVersion(repo string) (string, error) {
+	file := filepath.Join(repo, "go.mod")
+	content, err := os.ReadFile(file)
+	if err != nil {
+		return "", err
+	}
+	match := gardenerModule.FindSubmatch(content)
+	if match == nil {
+		return "", fmt.Errorf("%s has no version of github.com/gardener/gardener", file)
+	}
+	return string(match[1]), nil
 }
 
 // gpuOperatorVersion returns the version of the embedded chart, which is in the name of its archive.

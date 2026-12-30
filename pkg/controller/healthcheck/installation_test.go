@@ -6,6 +6,9 @@ package healthcheck_test
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
 
 	extensionshealthcheck "github.com/gardener/gardener/extensions/pkg/controller/healthcheck"
 	gardencorev1beta1 "github.com/gardener/gardener/pkg/apis/core/v1beta1"
@@ -14,6 +17,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	testclock "k8s.io/utils/clock/testing"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -34,6 +38,7 @@ const (
 var _ = Describe("Installation check", func() {
 	var (
 		check extensionshealthcheck.HealthCheck
+		now   *testclock.FakePassiveClock
 		shoot *testShoot
 
 		armPool      = changed(pool("arm-pool", "four-gpus", "gardenlinux"), func(m *gardencorev1beta1.Machine) { m.Architecture = ptr.To("arm64") })
@@ -48,10 +53,13 @@ var _ = Describe("Installation check", func() {
 	)
 
 	BeforeEach(func() {
-		check = healthcheck.NewInstallationCheck(deadline)
+		now = testclock.NewFakePassiveClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+		check = healthcheck.NewInstallationCheck(deadline, now)
 		shoot = newShoot("shoot--a--b")
 		shoot.others = []client.Object{ourPolicy("ready")}
 	})
+
+	after := func(d time.Duration) { now.SetTime(now.Now().Add(d)) }
 
 	expectHealthy := func(ctx context.Context) {
 		GinkgoHelper()
@@ -63,7 +71,8 @@ var _ = Describe("Installation check", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Status).To(Equal(gardencorev1beta1.ConditionProgressing), result.Detail)
 		Expect(result.Detail).To(containAll(details))
-		Expect(result.ProgressingThreshold).To(HaveValue(Equal(deadline)))
+		// The library's timer starts again after every error, so it must never expire before the one of the check.
+		Expect(result.ProgressingThreshold).To(HaveValue(BeNumerically(">=", year)))
 	}
 	expectBroken := func(ctx context.Context, details ...string) string {
 		GinkgoHelper()
@@ -113,7 +122,11 @@ var _ = Describe("Installation check", func() {
 			shoot.installed = false
 			shoot.workers = []gardencorev1beta1.Worker{unsupportedPool}
 			shoot.others = []client.Object{foreignPolicy}
-			Expect(expectBroken(ctx, "ClusterPolicy theirs")).NotTo(ContainSubstring("ubuntu"))
+			detail := expectBroken(ctx, "ClusterPolicy theirs", "can't serve its GPU worker pools", "Garden Linux on amd64", "Remove the extension gpu-nvidia from the Shoot")
+			Expect(detail).NotTo(ContainSubstring("ubuntu"))
+
+			By("not advising to remove GPUs that work, because nothing would be installed then")
+			Expect(detail).NotTo(ContainSubstring("Remove them"))
 		})
 
 		DescribeTable("reports a second one after the installation of ours", func(ctx SpecContext, kind string) {
@@ -136,10 +149,16 @@ var _ = Describe("Installation check", func() {
 		})
 
 		It("limits the number of names", func(ctx SpecContext) {
-			for i := range 25 {
+			for i := range 21 {
 				shoot.others = append(shoot.others, shootObject("ClusterPolicy", "", fmt.Sprintf("theirs-%02d", i)))
 			}
-			Expect(expectBroken(ctx, "theirs-00", "theirs-19 and 5 more")).NotTo(ContainSubstring("theirs-20"))
+			Expect(expectBroken(ctx, "theirs-00", "theirs-19 and more")).NotTo(ContainSubstring("theirs-20"))
+
+			By("reading only the first ones if there are very many")
+			for i := range 50 {
+				shoot.others = append(shoot.others, shootObject("ClusterPolicy", "", fmt.Sprintf("theirs-%02d", i+21)))
+			}
+			Expect(expectBroken(ctx, "theirs-00", "theirs-19 and more")).NotTo(ContainSubstring("theirs-20"))
 		})
 	})
 
@@ -286,6 +305,101 @@ var _ = Describe("Installation check", func() {
 		})
 	})
 
+	Describe("deadline", func() {
+		stuck := func() []client.Object {
+			return []client.Object{ourPolicy("notReady", failure("ReconcileFailed", "state-driver: broken")...)}
+		}
+
+		It("gives the operator 15 minutes to work", func(ctx SpecContext) {
+			shoot.others = stuck()
+			expectProgressing(ctx, "state-driver: broken")
+			after(14 * time.Minute)
+			expectProgressing(ctx, "state-driver: broken")
+			after(time.Minute)
+			expectBroken(ctx, "state-driver: broken")
+		})
+
+		It("goes on while the shoot doesn't answer, and stays over", func(ctx SpecContext) {
+			shoot.others = stuck()
+			expectProgressing(ctx)
+			after(14 * time.Minute)
+			shoot.failing = "get ClusterPolicy cluster-policy"
+			expectError(ctx)
+			after(time.Minute)
+			shoot.failing = ""
+			expectBroken(ctx)
+
+			shoot.failing = "list ClusterPolicyList"
+			expectError(ctx)
+			shoot.failing = ""
+			expectBroken(ctx)
+		})
+
+		It("starts with the problem and not with an error before it", func(ctx SpecContext) {
+			shoot.failing = "list ClusterPolicyList"
+			expectError(ctx)
+			after(time.Hour)
+			shoot.failing = ""
+			shoot.others = stuck()
+			expectProgressing(ctx)
+		})
+
+		It("goes on if the problem changes", func(ctx SpecContext) {
+			shoot.others = []client.Object{ourPolicy("")}
+			expectProgressing(ctx, unprocessedPolicy)
+			after(deadline)
+			shoot.others = stuck()
+			expectBroken(ctx, "state-driver: broken")
+		})
+
+		DescribeTable("starts again after", func(ctx SpecContext, change func()) {
+			shoot.others = stuck()
+			expectProgressing(ctx)
+			after(deadline)
+			before := *shoot
+			change()
+			_, err := shoot.run(ctx, check)
+			Expect(err).NotTo(HaveOccurred())
+
+			*shoot = before
+			expectProgressing(ctx)
+		},
+			Entry("the operator worked", func() { shoot.others = []client.Object{ourPolicy("ready")} }),
+			Entry("the shoot had no GPU pool", func() {
+				shoot.installed = false
+				shoot.workers = []gardencorev1beta1.Worker{cpuPool}
+			}),
+			Entry("the operator was removed with the last GPU pool", func() { shoot.workers = []gardencorev1beta1.Worker{cpuPool} }),
+			Entry("the shoot had another installation and not ours", func() {
+				shoot.installed = false
+				shoot.others = []client.Object{foreignPolicy}
+			}),
+			// Gardener changes this only when the wake-up is done. Until then, no pod of the operator may be running.
+			Entry("the shoot woke up", func() { shoot.isHibernated = true }),
+		)
+
+		It("starts again for a new installation", func(ctx SpecContext) {
+			shoot.others = stuck()
+			expectProgressing(ctx)
+			after(deadline)
+			expectBroken(ctx)
+			shoot.installation = "another"
+			expectProgressing(ctx)
+		})
+
+		It("tells shoots apart", func(ctx SpecContext) {
+			shoot.others = stuck()
+			expectProgressing(ctx)
+			after(deadline)
+
+			first := shoot
+			shoot = newShoot("shoot--c--d")
+			expectProgressing(ctx, missingPolicy)
+			shoot = first
+			expectBroken(ctx)
+		})
+	})
+
 	Describe("a failed apply of our objects", func() {
 		const applyError = `error during apply of object "v1/ServiceAccount/gpu-operator/gpu-operator": admission webhook "policy.example.com" denied the request`
 
@@ -309,10 +423,15 @@ var _ = Describe("Installation check", func() {
 			expectProgressing(ctx, missingPolicy, applyError)
 		})
 
-		It("is still named while the resource manager tries again", func(ctx SpecContext) {
+		// It keeps the reason and the message of the failure for that time.
+		DescribeTable("is still named while the resource manager tries again", func(ctx SpecContext, reason string) {
 			shoot.applied.Status = gardencorev1beta1.ConditionProgressing
+			shoot.applied.Reason = reason
 			expectProgressing(ctx, missingPolicy, applyError)
-		})
+		},
+			Entry("to apply them", "ApplyFailed"),
+			Entry("to delete old ones", "DeletionFailed"),
+		)
 
 		It("is named if it has another reason", func(ctx SpecContext) {
 			shoot.applied.Reason = "CannotReadSecret"
@@ -348,6 +467,26 @@ var _ = Describe("Installation check", func() {
 			Entry("during the removal", gardencorev1beta1.ConditionProgressing, "DeletionPending", "The resources are currently being deleted."),
 		)
 	})
+
+	// The user of the shoot can write these texts, and they end up in the Shoot.
+	DescribeTable("shortens a long text", func(ctx SpecContext, prefix string, setUp func(text string)) {
+		// The cut is in the middle of a character.
+		setUp("Error: " + strings.Repeat("ü", 10_000))
+		result, err := shoot.run(ctx, check)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Detail).To(ContainSubstring(prefix + "Error: üü"))
+		Expect(result.Detail).To(ContainSubstring("ü…"))
+		Expect(len(result.Detail)).To(BeNumerically("<", 1000))
+		Expect(utf8.ValidString(result.Detail)).To(BeTrue())
+	},
+		Entry("of the operator", "The GPU Operator reports an error: ", func(text string) {
+			shoot.others = []client.Object{ourPolicy("notReady", failure("ReconcileFailed", text)...)}
+		}),
+		Entry("of the resource manager", "Gardener's resource manager reports an error: ", func(text string) {
+			shoot.others = nil
+			shoot.applied = gardencorev1beta1.Condition{Status: gardencorev1beta1.ConditionFalse, Reason: "ApplyFailed", Message: text}
+		}),
+	)
 
 	Describe("several problems", func() {
 		BeforeEach(func() {

@@ -158,6 +158,21 @@ var _ = Describe("GPU Operator", func() {
 		Expect(l.managedResourceError(ctx)).To(BeNotFoundError())
 		l.expectOperator(ctx)
 		l.expectOurCRDs(ctx)
+
+		By("being managed again in the new seed, although a tenant has installed Node Feature Discovery since")
+		labels := map[string]string{"app.kubernetes.io/name": "node-feature-discovery"}
+		Expect(l.client.Create(ctx, &appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Namespace: metav1.NamespaceDefault, Name: "nfd-master", Labels: labels},
+			Spec: appsv1.DeploymentSpec{
+				Selector: &metav1.LabelSelector{MatchLabels: labels},
+				Template: corev1.PodTemplateSpec{
+					ObjectMeta: metav1.ObjectMeta{Labels: labels},
+					Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "nfd-master", Image: "example.com/nfd-master"}}},
+				},
+			},
+		})).To(Succeed())
+		Expect(l.actuator.Restore(ctx, GinkgoLogr, l.extension)).To(Succeed())
+		Eventually(ctx, l.appliedError).Should(Succeed())
 	})
 })
 
@@ -290,6 +305,8 @@ func (l *landscape) expectOperator(ctx context.Context) {
 	}
 }
 
+// expectNoOperator checks that the operator is gone. That includes its namespace, although an API server alone never
+// finishes the deletion of a namespace: startMissingControllers does that here.
 func (l *landscape) expectNoOperator(ctx context.Context) {
 	GinkgoHelper()
 	for _, object := range operatorObjects() {

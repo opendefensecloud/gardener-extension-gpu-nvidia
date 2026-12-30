@@ -18,6 +18,7 @@ import (
 	gardencorev1beta1 "github.com/gardener/gardener/pkg/apis/core/v1beta1"
 	v1beta1constants "github.com/gardener/gardener/pkg/apis/core/v1beta1/constants"
 	resourcesv1alpha1 "github.com/gardener/gardener/pkg/apis/resources/v1alpha1"
+	"github.com/gardener/gardener/pkg/utils/kubernetes/health"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -36,11 +37,13 @@ import (
 )
 
 const (
-	// neverExpires is the threshold of every Progressing result. The library has one timer per condition and would turn
-	// Progressing into False without a threshold. This check has a timer per node instead.
+	// neverExpires is the threshold of every Progressing result. The library has one timer per condition, starts it again
+	// after every error, and would turn Progressing into False without a threshold. Our checks have their own timers instead.
 	neverExpires = 10 * 365 * 24 * time.Hour
 	// maxNamedNodes limits the length of a message.
 	maxNamedNodes = 5
+	// maxTextLength limits the length of a text from the shoot, in bytes.
+	maxTextLength = 500
 	// nodeTerminating is the condition that the machine-controller-manager sets before it deletes a machine.
 	nodeTerminating corev1.NodeConditionType = "Terminating"
 )
@@ -102,6 +105,8 @@ func (c *nodeCheck) Check(ctx context.Context, request types.NamespacedName) (*h
 	if err != nil {
 		return nil, err
 	}
+	// Gardener keeps these failed nodes on purpose, for example to examine them.
+	gpuNodes = slices.DeleteFunc(gpuNodes, health.IsNodePreservedAndUnhealthy)
 	now := c.clock.Now()
 	broken, unknown := findBroken(cluster, pools.Supported, gpuNodes)
 	c.logUnknown(ctx, request.Namespace, now, unknown)
@@ -119,7 +124,8 @@ func (c *nodeCheck) Check(ctx context.Context, request types.NamespacedName) (*h
 		return healthy, nil
 	}
 
-	// gardenlet reports nodes that aren't ready, but only if no extension reports a problem. So don't hide its message.
+	// gardenlet reports nodes that aren't ready, but only if no extension reports a problem. So don't hide its message. The
+	// nodes that Gardener keeps on purpose don't matter, because gardenlet reports other problems before those, too.
 	if !allReady(gpuNodes) {
 		return healthy, nil
 	}
@@ -127,7 +133,7 @@ func (c *nodeCheck) Check(ctx context.Context, request types.NamespacedName) (*h
 	if err != nil {
 		return nil, err
 	}
-	if !allReady(otherNodes) {
+	if !allReady(slices.DeleteFunc(otherNodes, health.IsNodePreservedAndUnhealthy)) {
 		return healthy, nil
 	}
 
@@ -211,19 +217,25 @@ func (c *nodeCheck) isForeign(ctx context.Context, namespace string) (bool, erro
 	return len(found) > 0, nil
 }
 
-// logUnknown logs the nodes that this check skips because the CloudProfile doesn't have their machine type.
+// logUnknown logs the nodes that this check skips because the CloudProfile doesn't have their machine type. It writes one
+// line at most, because the user of the shoot can create any number of Node objects.
 func (c *nodeCheck) logUnknown(ctx context.Context, shoot string, now time.Time, nodes []corev1.Node) {
 	current := map[types.UID]bool{}
 	for _, node := range nodes {
 		current[node.UID] = true
 	}
 	since := c.unknown.update(shoot, now, current)
+	var added []string
 	for _, node := range nodes {
 		// An earlier time means that an earlier run has logged the node.
 		if since[node.UID].Equal(now) {
-			logf.FromContext(ctx).Info("Not checking the GPUs of a node, because the CloudProfile doesn't have its machine type",
-				"node", node.Name, "pool", node.Labels[v1beta1constants.LabelWorkerPool], "machineType", node.Labels[corev1.LabelInstanceTypeStable])
+			added = append(added, fmt.Sprintf("%s (machine type %s, worker pool %s)",
+				node.Name, node.Labels[corev1.LabelInstanceTypeStable], node.Labels[v1beta1constants.LabelWorkerPool]))
 		}
+	}
+	if len(added) > 0 {
+		logf.FromContext(ctx).Info("Not checking the GPUs of some nodes, because the CloudProfile doesn't have their machine types",
+			"count", len(added), "nodes", added[:min(len(added), maxNamedNodes)])
 	}
 }
 
@@ -338,21 +350,25 @@ func describe(nodes []brokenNode, suffix func(brokenNode) string) string {
 // likelyReason explains to the owner of the shoot why a node may not offer its GPUs. The pod is nil if there is none.
 func likelyReason(driver *corev1.Pod) string {
 	if driver == nil {
-		return "It has no driver pod, so it may not have been recognised as a GPU node."
+		return "It has no driver pod. Either the GPU Operator isn't installed, see the condition SystemComponentsHealthy, or it hasn't recognised the node as a GPU node."
 	}
 	if driver.Spec.NodeName == "" {
 		reason := fmt.Sprintf("Its driver pod %s/%s can't be scheduled", driver.Namespace, driver.Name)
 		for _, condition := range driver.Status.Conditions {
 			if condition.Type == corev1.PodScheduled && condition.Message != "" {
-				reason += ": " + strings.TrimSuffix(condition.Message, ".")
+				reason += ": " + strings.TrimSuffix(shorten(condition.Message), ".")
 			}
 		}
 		return reason + "."
 	}
 	// The init containers come first, because the others wait for them.
-	for _, container := range slices.Concat(driver.Status.InitContainerStatuses, driver.Status.ContainerStatuses) {
-		waiting := container.State.Waiting
-		if waiting == nil {
+	for i, container := range slices.Concat(driver.Status.InitContainerStatuses, driver.Status.ContainerStatuses) {
+		waiting, running, terminated := container.State.Waiting, container.State.Running, container.State.Terminated
+		if isInit := i < len(driver.Status.InitContainerStatuses); isInit && (running != nil || terminated != nil && terminated.ExitCode != 0) {
+			return fmt.Sprintf("The init container %s of its driver pod hasn't finished.", container.Name)
+		}
+		// PodInitializing only means that it waits for the init containers.
+		if waiting == nil || waiting.Reason == "PodInitializing" {
 			continue
 		}
 		if waiting.Reason == "ImagePullBackOff" || waiting.Reason == "ErrImagePull" {
@@ -366,4 +382,14 @@ func likelyReason(driver *corev1.Pod) string {
 		return fmt.Sprintf("Its driver pod %s/%s isn't ready.", driver.Namespace, driver.Name)
 	}
 	return fmt.Sprintf("Its driver runs, so a GPU may have failed, or there is a problem with the container toolkit or the device plugin in the namespace %s.", constants.OperatorNamespace)
+}
+
+// shorten cuts a long text. The user of the shoot can write what the operator or the scheduler reports, and the text ends
+// up in the Extension and in the Shoot.
+func shorten(text string) string {
+	if len(text) <= maxTextLength {
+		return text
+	}
+	// This drops the rest of a character that was cut.
+	return strings.ToValidUTF8(text[:maxTextLength], "") + "…"
 }

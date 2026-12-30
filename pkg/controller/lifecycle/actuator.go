@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
@@ -34,8 +33,13 @@ import (
 	"github.com/opendefensecloud/gardener-extension-gpu-nvidia/pkg/webhook"
 )
 
-// deletionTimeout is how long Delete and Migrate wait for the ManagedResource to go. gardenlet waits 3 minutes for them.
-const deletionTimeout = 2 * time.Minute
+const (
+	// deletionTimeout is how long Delete and Migrate wait for the ManagedResource to go. gardenlet waits 3 minutes for them.
+	deletionTimeout = 2 * time.Minute
+	// shootTimeout is how long the shoot may take to answer. Otherwise, a few shoots that don't answer could occupy all
+	// workers of the controller for minutes.
+	shootTimeout = 30 * time.Second
+)
 
 // ShootClientFunc returns a new client for the shoot whose control plane is in this namespace of the seed.
 type ShootClientFunc func(ctx context.Context, seed client.Client, namespace string) (client.Client, error)
@@ -96,7 +100,7 @@ func (a *actuator) Reconcile(ctx context.Context, log logr.Logger, ex *extension
 	}
 
 	if ours != nil && ours.DeletionTimestamp != nil {
-		return errors.New("the previous GPU Operator is still being deleted")
+		return fmt.Errorf("the previous GPU Operator is still being deleted; if this persists, check the conditions of the namespace %s in the shoot", constants.OperatorNamespace)
 	}
 	if err := a.checkResourceManager(ctx, ex.Namespace); err != nil {
 		return err
@@ -185,6 +189,9 @@ func (a *actuator) checkResourceManager(ctx context.Context, namespace string) e
 
 // findForeign returns the names of objects in the shoot that belong to another installation.
 func (a *actuator) findForeign(ctx context.Context, namespace string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, shootTimeout)
+	defer cancel()
+
 	shoot, err := a.shootClient(ctx, a.seed, namespace)
 	if err != nil {
 		return nil, fmt.Errorf("can't create a client for the shoot: %w", err)

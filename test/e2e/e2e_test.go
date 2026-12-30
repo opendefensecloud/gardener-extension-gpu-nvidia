@@ -189,13 +189,14 @@ var _ = Describe("A shoot with a GPU pool", Ordered, func() {
 		Expect(*workers).To(HaveLen(1), "the pool without GPUs stays")
 		Expect(extensions.SyncClusterResourceToSeed(ctx, seed, controlPlaneNamespace, cluster.Shoot, cluster.CloudProfile, cluster.Seed)).To(Succeed())
 
+		// If somebody removes the extension from the Shoot, Delete waits 2 minutes at most for the same removal.
 		Eventually(ctx, func(ctx context.Context) error {
 			// Repeated, because the extension could see the first request before the new Cluster.
 			if err := requestReconciliation(ctx, seed); err != nil {
 				return err
 			}
 			return managedResourceError(ctx)
-		}).WithPolling(10 * time.Second).Should(BeNotFoundError())
+		}).WithTimeout(2 * time.Minute).WithPolling(10 * time.Second).Should(BeNotFoundError())
 
 		for _, object := range []client.Object{
 			&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: operatorNamespace}},

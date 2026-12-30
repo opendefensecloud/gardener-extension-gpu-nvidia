@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -280,6 +281,7 @@ var _ = Describe("Node check", func() {
 			Entry("in a pool without GPUs", cpuNode("other", notReady)),
 			Entry("without a pool", cpuNode("other", notReady, func(n *corev1.Node) { delete(n.Labels, "worker.gardener.cloud/pool") })),
 			Entry("with an unknown state", cpuNode("other", func(n *corev1.Node) { n.Status.Conditions[0].Status = corev1.ConditionUnknown })),
+			Entry("that isn't kept on purpose anymore", cpuNode("other", notReady, withCondition("Preserved", corev1.ConditionFalse))),
 			Entry("without any condition", cpuNode("other", func(n *corev1.Node) { n.Status.Conditions = nil })),
 		)
 
@@ -294,6 +296,21 @@ var _ = Describe("Node check", func() {
 			shoot.nodes = []*corev1.Node{node("a", 0)}
 			expectBroken(ctx)
 		})
+
+		// Gardener only reports these if there is no other problem, so our message doesn't hide its own.
+		DescribeTable("doesn't mind a failed node that Gardener keeps on purpose", func(ctx SpecContext, kept *corev1.Node) {
+			shoot.nodes = []*corev1.Node{node("a", 0), kept}
+			expectProgressing(ctx, "Node a ")
+			after(deadline)
+			Expect(expectBroken(ctx, "Node a ")).NotTo(ContainSubstring("kept"))
+
+			By("not judging its GPUs, either")
+			shoot.nodes = []*corev1.Node{kept}
+			expectHealthy(ctx)
+		},
+			Entry("in the same pool", node("kept", 0, notReady, withCondition("Preserved", corev1.ConditionTrue))),
+			Entry("in a pool without GPUs", cpuNode("kept", notReady, withCondition("Preserved", corev1.ConditionTrue))),
+		)
 
 		It("reports the broken node if all others are ready", func(ctx SpecContext) {
 			shoot.nodes = []*corev1.Node{node("a", 0), node("b", 4), cpuNode("cpu")}
@@ -332,23 +349,49 @@ var _ = Describe("Node check", func() {
 			Entry("a node that lost all its GPUs", withCapacity(4), "0 of 4"),
 		)
 
-		It("logs a node whose own machine type is unknown, but only once", func(ctx SpecContext) {
-			var lines []string
-			logging := logf.IntoContext(ctx, funcr.New(func(_, line string) { lines = append(lines, line) }, funcr.Options{}))
-			names := func(name string) gomegatypes.GomegaMatcher {
-				return containAll([]string{`"node"="` + name + `"`, `"pool"="gpu-pool"`, `"machineType"="not-in-the-cloudprofile"`})
+		Describe("whose own machine type is unknown", func() {
+			var (
+				lines   []string
+				logging context.Context
+				unknown = withMachineType("not-in-the-cloudprofile")
+			)
+
+			BeforeEach(func(ctx SpecContext) {
+				lines = nil
+				logging = logf.IntoContext(ctx, funcr.New(func(_, line string) { lines = append(lines, line) }, funcr.Options{}))
+			})
+
+			names := func(count int, nodes ...string) gomegatypes.GomegaMatcher {
+				parts := []string{fmt.Sprintf(`"count"=%d`, count)}
+				for _, name := range nodes {
+					parts = append(parts, name+" (machine type not-in-the-cloudprofile, worker pool gpu-pool)")
+				}
+				return containAll(parts)
 			}
 
-			shoot.nodes = []*corev1.Node{node("a", 0, withMachineType("not-in-the-cloudprofile")), node("b", 4)}
-			for range 3 {
+			It("logs each node, but only once", func() {
+				shoot.nodes = []*corev1.Node{node("a", 0, unknown), node("b", 4)}
+				for range 3 {
+					expectHealthy(logging)
+					after(30 * time.Second)
+				}
+				Expect(lines).To(ConsistOf(names(1, "a")))
+
+				shoot.nodes = append(shoot.nodes, node("c", 0, unknown))
 				expectHealthy(logging)
-				after(30 * time.Second)
-			}
-			Expect(lines).To(ConsistOf(names("a")))
+				Expect(lines).To(ConsistOf(names(1, "a"), And(names(1, "c"), Not(ContainSubstring("a (machine")))))
+			})
 
-			shoot.nodes = append(shoot.nodes, node("c", 0, withMachineType("not-in-the-cloudprofile")))
-			expectHealthy(logging)
-			Expect(lines).To(ConsistOf(names("a"), names("c")))
+			// The user of the shoot can create as many Node objects as they like.
+			It("writes one line for many nodes and names 5 of them", func() {
+				shoot.nodes = nodes(50)
+				for _, n := range shoot.nodes {
+					unknown(n)
+				}
+				expectHealthy(logging)
+				Expect(lines).To(ConsistOf(names(50)))
+				Expect(strings.Count(lines[0], "worker pool gpu-pool")).To(Equal(5))
+			})
 		})
 
 		It("accepts a node that offers all GPUs of its own machine type", func(ctx SpecContext) {
@@ -384,6 +427,34 @@ var _ = Describe("Node check", func() {
 			reason(ctx, "k8s-driver-manager", "CrashLoopBackOff")
 		})
 
+		DescribeTable("names an init container that hasn't finished", func(ctx SpecContext, state corev1.ContainerState) {
+			shoot.pods = []*corev1.Pod{driverPod("a", func(p *corev1.Pod) {
+				p.Status.Conditions = nil
+				p.Status.InitContainerStatuses = []corev1.ContainerStatus{
+					{Name: "first", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{}}},
+					{Name: "k8s-driver-manager", State: state},
+					waiting("last", "example.org/last", "PodInitializing"),
+				}
+				p.Status.ContainerStatuses = []corev1.ContainerStatus{waiting("nvidia-driver-ctr", "example.org/driver", "PodInitializing")}
+			})}
+			reason(ctx, "The init container k8s-driver-manager of its driver pod hasn't finished.")
+		},
+			// It waits without a limit until the GPU pods have left the node.
+			Entry("because it still runs", corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}),
+			Entry("because it has failed and starts again", corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1}}),
+		)
+
+		It("doesn't blame a container that only waits for the init containers", func(ctx SpecContext) {
+			shoot.pods = []*corev1.Pod{driverPod("a", func(p *corev1.Pod) {
+				p.Status.Conditions = nil
+				p.Status.InitContainerStatuses = []corev1.ContainerStatus{
+					{Name: "k8s-driver-manager", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{}}},
+				}
+				p.Status.ContainerStatuses = []corev1.ContainerStatus{waiting("nvidia-driver-ctr", "example.org/driver", "PodInitializing")}
+			})}
+			reason(ctx, "Its driver pod gpu-operator/driver-a isn't ready.")
+		})
+
 		DescribeTable("says that the driver pod can't be scheduled", func(ctx SpecContext, expected string, conditions ...corev1.PodCondition) {
 			shoot.pods = []*corev1.Pod{driverPod("a", unscheduled(conditions...))}
 			reason(ctx, "Its driver pod gpu-operator/driver-a can't be scheduled"+expected)
@@ -395,6 +466,17 @@ var _ = Describe("Node check", func() {
 			Entry("without a reason", "."),
 			Entry("with a condition that has no message", ".", corev1.PodCondition{Type: corev1.PodScheduled, Status: corev1.ConditionFalse}),
 		)
+
+		// The user of the shoot can write this text, and it ends up in the Shoot.
+		It("shortens a long text of the scheduler", func(ctx SpecContext) {
+			shoot.pods = []*corev1.Pod{driverPod("a", unscheduled(corev1.PodCondition{
+				Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Message: "0/2 nodes are available: " + strings.Repeat("x", 10_000),
+			}))}
+			shoot.nodes = []*corev1.Node{node("a", 0)}
+			expectProgressing(ctx)
+			after(deadline)
+			Expect(len(expectBroken(ctx, "can't be scheduled: 0/2 nodes are available: xx", "x…"))).To(BeNumerically("<", 1000))
+		})
 
 		It("says that the driver isn't loaded yet", func(ctx SpecContext) {
 			shoot.pods = []*corev1.Pod{driverPod("a", func(p *corev1.Pod) {
@@ -408,9 +490,9 @@ var _ = Describe("Node check", func() {
 			reason(ctx, "driver runs")
 		})
 
-		DescribeTable("says that the node may not have been recognised if it has no driver pod", func(ctx SpecContext, pods ...*corev1.Pod) {
+		DescribeTable("names both possible causes if the node has no driver pod", func(ctx SpecContext, pods ...*corev1.Pod) {
 			shoot.pods = pods
-			reason(ctx, "no driver pod", "may not have been recognised")
+			reason(ctx, "It has no driver pod. Either the GPU Operator isn't installed, see the condition SystemComponentsHealthy, or it hasn't recognised the node as a GPU node.")
 		},
 			Entry("no pod at all"),
 			Entry("one on another node", driverPod("b")),
@@ -538,8 +620,12 @@ type testShoot struct {
 	namespace    string
 	workers      []gardencorev1beta1.Worker
 	machineTypes []gardencorev1beta1.MachineType
+	// isHibernated is true from the end of the hibernation until the end of the wake-up.
+	isHibernated bool
 	// installed tells whether our ManagedResource exists.
 	installed bool
+	// installation is the UID of our ManagedResource.
+	installation types.UID
 	// applied is the condition ResourcesApplied of our ManagedResource. It is empty until the resource manager sets it.
 	applied gardencorev1beta1.Condition
 	nodes   []*corev1.Node
@@ -589,6 +675,7 @@ func (s *testShoot) seedClient() client.Client {
 	cluster.Spec.Shoot = raw(&gardencorev1beta1.Shoot{
 		TypeMeta: metav1.TypeMeta{APIVersion: "core.gardener.cloud/v1beta1", Kind: "Shoot"},
 		Spec:     gardencorev1beta1.ShootSpec{Provider: gardencorev1beta1.Provider{Workers: s.workers}},
+		Status:   gardencorev1beta1.ShootStatus{IsHibernated: s.isHibernated},
 	})
 	if s.machineTypes != nil {
 		cluster.Spec.CloudProfile = raw(&gardencorev1beta1.CloudProfile{
@@ -598,7 +685,7 @@ func (s *testShoot) seedClient() client.Client {
 	}
 	objects := []client.Object{cluster}
 	if s.installed {
-		managedResource := &resourcesv1alpha1.ManagedResource{ObjectMeta: metav1.ObjectMeta{Namespace: s.namespace, Name: "extension-gpu-nvidia"}}
+		managedResource := &resourcesv1alpha1.ManagedResource{ObjectMeta: metav1.ObjectMeta{Namespace: s.namespace, Name: "extension-gpu-nvidia", UID: s.installation}}
 		if s.applied.Status != "" {
 			s.applied.Type = resourcesv1alpha1.ResourcesApplied
 			managedResource.Status.Conditions = []gardencorev1beta1.Condition{
@@ -674,6 +761,12 @@ func (s *testShoot) shootClient() client.Client {
 
 			if err := c.List(ctx, list, opts...); err != nil {
 				return err
+			}
+			// An API server returns only the first objects, but the fake client ignores the limit.
+			if metadata, ok := list.(*metav1.PartialObjectMetadataList); ok {
+				if options := (&client.ListOptions{}).ApplyOptions(opts); options.Limit > 0 {
+					metadata.Items = metadata.Items[:min(int64(len(metadata.Items)), options.Limit)]
+				}
 			}
 			if nodes, ok := list.(*corev1.NodeList); ok && s.reverse {
 				slices.Reverse(nodes.Items)
@@ -771,7 +864,7 @@ func driverPod(nodeName string, changes ...func(*corev1.Pod)) *corev1.Pod {
 		Spec: corev1.PodSpec{NodeName: nodeName},
 		Status: corev1.PodStatus{
 			Conditions:        []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
-			ContainerStatuses: []corev1.ContainerStatus{{Name: "nvidia-driver-ctr", Ready: true}},
+			ContainerStatuses: []corev1.ContainerStatus{{Name: "nvidia-driver-ctr", Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}},
 		},
 	}
 	for _, change := range changes {

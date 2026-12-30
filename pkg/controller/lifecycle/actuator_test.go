@@ -83,6 +83,8 @@ var _ = Describe("Actuator", func() {
 		// writes are the requests to the seed that change something, for example "create Secret".
 		writes       []string
 		shootClients int
+		// shootClientTimeout is how long the last request for a shoot client could take, or zero without a limit.
+		shootClientTimeout time.Duration
 	)
 
 	BeforeEach(func() {
@@ -157,9 +159,13 @@ var _ = Describe("Actuator", func() {
 		}).Build()
 
 		shootClients = 0
-		return lifecycle.NewActuator(seed, func(_ context.Context, _ client.Client, ns string) (client.Client, error) {
+		shootClientTimeout = 0
+		return lifecycle.NewActuator(seed, func(ctx context.Context, _ client.Client, ns string) (client.Client, error) {
 			Expect(ns).To(Equal(namespace))
 			shootClients++
+			if deadline, ok := ctx.Deadline(); ok {
+				shootClientTimeout = time.Until(deadline)
+			}
 			if shootClientErr != nil {
 				return nil, shootClientErr
 			}
@@ -375,7 +381,7 @@ var _ = Describe("Actuator", func() {
 				installed = beingDeleted(ours())
 				resourceManager.Spec.Template.Spec.Containers[0].Args = resourceManagerArgs
 				err := start().Reconcile(ctx, GinkgoLogr, ex)
-				Expect(err).To(MatchError(ContainSubstring("still being deleted")))
+				Expect(err).To(MatchError(And(ContainSubstring("still being deleted"), ContainSubstring("conditions of the namespace gpu-operator"))))
 				Expect(v1beta1helper.ExtractErrorCodes(err)).To(BeEmpty())
 				Expect(writes).To(BeEmpty())
 				Expect(shootClients).To(BeZero())
@@ -433,6 +439,12 @@ var _ = Describe("Actuator", func() {
 				Expect(err).To(MatchError(shootClientErr))
 				Expect(v1beta1helper.ExtractErrorCodes(err)).To(BeEmpty())
 				Expect(writes).To(BeEmpty())
+			})
+
+			// Otherwise, a few shoots whose API server never answers could occupy all workers.
+			It("doesn't wait long for the shoot", func(ctx SpecContext) {
+				Expect(start().Reconcile(ctx, GinkgoLogr, ex)).To(Succeed())
+				Expect(shootClientTimeout).To(BeNumerically("~", 30*time.Second, 5*time.Second))
 			})
 
 			It("doesn't look for a foreign installation if ours exists", func(ctx SpecContext) {
@@ -501,15 +513,33 @@ var _ = Describe("Actuator", func() {
 	})
 
 	Describe("Restore", func() {
-		It("installs over our own objects from before the migration", func(ctx SpecContext) {
+		// Migrate keeps these.
+		keptByMigrate := func() []client.Object {
 			origin := map[string]string{"resources.gardener.cloud/origin": ourOrigin}
-			inShoot = []client.Object{
+			kept := []client.Object{
 				shootObject("v1", "Namespace", "gpu-operator", origin),
 				shootObject("nvidia.com/v1", "ClusterPolicy", "cluster-policy", origin),
 			}
 			for _, name := range gpuoperator.CRDNames() {
-				inShoot = append(inShoot, shootObject("apiextensions.k8s.io/v1", "CustomResourceDefinition", name, origin))
+				kept = append(kept, shootObject("apiextensions.k8s.io/v1", "CustomResourceDefinition", name, origin))
 			}
+			return kept
+		}
+
+		// Without a ManagedResource in the new seed, nobody would update or remove the operator anymore. NFD doesn't
+		// matter after the installation, so it must not matter after a migration.
+		It("takes over our installation although a tenant has installed Node Feature Discovery since", func(ctx SpecContext) {
+			nfd := shootObject("apps/v1", "Deployment", "nfd-master", nil)
+			nfd.SetNamespace("tenant")
+			nfd.SetLabels(map[string]string{"app.kubernetes.io/name": "node-feature-discovery"})
+			inShoot = append(keptByMigrate(), nfd)
+
+			Expect(start().Restore(ctx, GinkgoLogr, ex)).To(Succeed())
+			Expect(managedResource(ctx)).NotTo(BeNil())
+		})
+
+		It("installs over our own objects from before the migration", func(ctx SpecContext) {
+			inShoot = keptByMigrate()
 
 			Expect(start().Restore(ctx, GinkgoLogr, ex)).To(Succeed())
 			Expect(shootClients).To(Equal(1))

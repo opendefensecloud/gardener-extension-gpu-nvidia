@@ -51,8 +51,9 @@ import (
 const seedID = "seed"
 
 func TestIntegration(t *testing.T) {
-	if os.Getenv("CI") != "true" {
-		t.Fatal(`These tests start a Kubernetes API server and only run in CI, where the environment variable CI is "true".`)
+	// People also set CI on their own machines, but only GitHub's runners have GITHUB_ACTIONS.
+	if os.Getenv("CI") != "true" || os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Fatal(`These tests start a Kubernetes API server and only run in CI, where the environment variables CI and GITHUB_ACTIONS are "true".`)
 	}
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "Integration Suite")

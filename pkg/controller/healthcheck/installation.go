@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/clock"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -46,9 +47,13 @@ const (
 
 var clusterPolicyKind = schema.GroupVersionKind{Group: "nvidia.com", Version: "v1", Kind: "ClusterPolicy"}
 
-// installationCheck looks for worker pools that can't get a driver, and for problems with the GPU Operator itself.
+// installationCheck looks for worker pools that can't get a driver, and for problems with the GPU Operator itself. Like
+// nodeCheck, it keeps what has to outlive a run behind a pointer.
 type installationCheck struct {
 	deadline time.Duration
+	clock    clock.PassiveClock
+	// tracker has the installations that don't work yet.
+	tracker *tracker
 
 	seed, shoot client.Client
 }
@@ -59,9 +64,10 @@ var (
 )
 
 // NewInstallationCheck returns a check that fails if the GPU Operator can't serve all GPU pools. What may still resolve
-// itself is only reported as a failure after the deadline.
-func NewInstallationCheck(deadline time.Duration) healthcheck.HealthCheck {
-	return &installationCheck{deadline: deadline}
+// itself is only reported as a failure after the deadline. The check keeps the times in memory, so they start again when
+// the extension restarts.
+func NewInstallationCheck(deadline time.Duration, clock clock.PassiveClock) healthcheck.HealthCheck {
+	return &installationCheck{deadline: deadline, clock: clock, tracker: newTracker()}
 }
 
 // InjectSourceClient sets the client for the seed.
@@ -79,12 +85,18 @@ func (c *installationCheck) Check(ctx context.Context, request types.NamespacedN
 	if err != nil {
 		return nil, err
 	}
+	if cluster.Shoot.Status.IsHibernated {
+		// The library doesn't call us during hibernation, so the shoot is waking up. Gardener changes this field when that is
+		// done. Until then, the operator may have no node to run on.
+		c.tracker.forget(request.Namespace)
+	}
 	managedResource, err := findManagedResource(ctx, c.seed, request.Namespace)
 	if err != nil {
 		return nil, err
 	}
 	installed := managedResource != nil
 	if !installed && len(pools.Supported) == 0 && len(pools.Unsupported) == 0 {
+		c.tracker.forget(request.Namespace)
 		return &healthcheck.SingleCheckResult{Status: gardencorev1beta1.ConditionTrue}, nil
 	}
 
@@ -93,11 +105,16 @@ func (c *installationCheck) Check(ctx context.Context, request types.NamespacedN
 		return nil, fmt.Errorf("can't look for another GPU Operator: %w", err)
 	}
 	if len(others) > 0 && !installed {
-		return &healthcheck.SingleCheckResult{
-			Status: gardencorev1beta1.ConditionFalse,
-			Detail: fmt.Sprintf("The GPU Operator isn't installed, because the shoot has objects of another GPU Operator or of Node Feature Discovery: %s. "+
-				"Remove them, or remove the extension %s from the Shoot to keep them.", enumerate(others), constants.ExtensionType),
-		}, nil
+		c.tracker.forget(request.Namespace)
+		detail := fmt.Sprintf("The GPU Operator isn't installed, because the shoot has objects of another GPU Operator or of Node Feature Discovery: %s. "+
+			"Remove them, or remove the extension %s from the Shoot to keep them.", enumerate(others), constants.ExtensionType)
+		if len(pools.Supported) == 0 {
+			// Nothing would be installed without the others, so don't tell anybody to remove them.
+			detail = fmt.Sprintf("The shoot has objects of another GPU Operator or of Node Feature Discovery: %s. "+
+				"This extension can't serve its GPU worker pools, because they need Garden Linux on amd64. "+
+				"Remove the extension %s from the Shoot.", enumerate(others), constants.ExtensionType)
+		}
+		return &healthcheck.SingleCheckResult{Status: gardencorev1beta1.ConditionFalse, Detail: detail}, nil
 	}
 
 	// Waiting doesn't help against these.
@@ -128,6 +145,8 @@ func (c *installationCheck) Check(ctx context.Context, request types.NamespacedN
 		}
 	}
 
+	overdue := c.isOverdue(request.Namespace, managedResource, waitingFor != "")
+
 	details := failures
 	if waitingFor != "" {
 		details = append(details, waitingFor)
@@ -142,14 +161,31 @@ func (c *installationCheck) Check(ctx context.Context, request types.NamespacedN
 		}
 	}
 	detail := strings.Join(details, " ")
-	if len(failures) == 0 {
+	if len(failures) == 0 && !overdue {
 		return &healthcheck.SingleCheckResult{
 			Status:               gardencorev1beta1.ConditionProgressing,
 			Detail:               detail,
-			ProgressingThreshold: ptr.To(c.deadline),
+			ProgressingThreshold: ptr.To(neverExpires),
 		}, nil
 	}
 	return &healthcheck.SingleCheckResult{Status: gardencorev1beta1.ConditionFalse, Detail: detail}, nil
+}
+
+// isOverdue tells whether we have been waiting for the operator for longer than the deadline. If a request has failed,
+// don't call it, so that the time goes on.
+func (c *installationCheck) isOverdue(shoot string, managedResource *resourcesv1alpha1.ManagedResource, waiting bool) bool {
+	if !waiting {
+		c.tracker.forget(shoot)
+		return false
+	}
+	// A new installation gets the full time. There is no UID before the installation.
+	var installation types.UID
+	if managedResource != nil {
+		installation = managedResource.UID
+	}
+	now := c.clock.Now()
+	since := c.tracker.update(shoot, now, map[types.UID]bool{installation: true})
+	return now.Sub(since[installation]) >= c.deadline
 }
 
 // findPoolsWithoutDriver returns the pools whose Garden Linux version isn't in our list. It leaves out a pool if one of
@@ -207,7 +243,7 @@ func (c *installationCheck) checkClusterPolicy(ctx context.Context) (string, err
 	}
 	for _, condition := range policy.Status.Conditions {
 		if condition.Reason == reasonReconcileFailed {
-			return "The GPU Operator reports an error: " + condition.Message, nil
+			return "The GPU Operator reports an error: " + shorten(condition.Message), nil
 		}
 	}
 	if policy.Status.State == "" {
@@ -223,8 +259,9 @@ func applyError(managedResource *resourcesv1alpha1.ManagedResource) string {
 		return ""
 	}
 	// While it tries again, the status is Progressing, but the reason and the message are still those of the failure.
-	if applied.Status == gardencorev1beta1.ConditionFalse || applied.Reason == resourcesv1alpha1.ConditionApplyFailed {
-		return applied.Message
+	if applied.Status == gardencorev1beta1.ConditionFalse ||
+		applied.Reason == resourcesv1alpha1.ConditionApplyFailed || applied.Reason == resourcesv1alpha1.ConditionDeletionFailed {
+		return shorten(applied.Message)
 	}
 	return ""
 }
@@ -250,10 +287,11 @@ func describePools(pools []gpupool.Pool, detail func(gpupool.Pool) string) strin
 	return strings.Join(names, ", ")
 }
 
-// enumerate joins the names of objects, but not all if there are too many.
+// enumerate joins the names of objects, but not all if there are too many. It doesn't say how many are missing, because
+// package foreign doesn't read all of them.
 func enumerate(names []string) string {
 	if len(names) > maxNamedObjects {
-		return fmt.Sprintf("%s and %d more", strings.Join(names[:maxNamedObjects], ", "), len(names)-maxNamedObjects)
+		return strings.Join(names[:maxNamedObjects], ", ") + " and more"
 	}
 	return strings.Join(names, ", ")
 }

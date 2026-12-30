@@ -6,14 +6,17 @@ package foreign_test
 import (
 	"context"
 	"errors"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -50,12 +53,24 @@ func label(key, value string) func(*metav1.PartialObjectMetadata) {
 	return func(o *metav1.PartialObjectMetadata) { metav1.SetMetaDataLabel(&o.ObjectMeta, key, value) }
 }
 
+// ownedBy sets the controller of an object, as the GPU Operator does for its RuntimeClasses.
+func ownedBy(apiVersion, kind, name string) func(*metav1.PartialObjectMetadata) {
+	return func(o *metav1.PartialObjectMetadata) {
+		o.OwnerReferences = []metav1.OwnerReference{{APIVersion: apiVersion, Kind: kind, Name: name, Controller: ptr.To(true)}}
+	}
+}
+
+func beingDeleted(o *metav1.PartialObjectMetadata) {
+	o.DeletionTimestamp = ptr.To(metav1.Now())
+	o.Finalizers = []string{"example.com/finalizer"}
+}
+
 func clusterPolicy(name string, mutators ...func(*metav1.PartialObjectMetadata)) client.Object {
 	return object("nvidia.com/v1", "ClusterPolicy", "", name, mutators...)
 }
 
-func gpuCluster(name string, mutators ...func(*metav1.PartialObjectMetadata)) client.Object {
-	return object("nvidia.com/v1alpha1", "GPUCluster", "", name, mutators...)
+func gpuCluster(name string) client.Object {
+	return object("nvidia.com/v1alpha1", "GPUCluster", "", name)
 }
 
 func deployment(namespace, name string, mutators ...func(*metav1.PartialObjectMetadata)) client.Object {
@@ -64,6 +79,10 @@ func deployment(namespace, name string, mutators ...func(*metav1.PartialObjectMe
 
 func operatorNamespace(mutators ...func(*metav1.PartialObjectMetadata)) client.Object {
 	return object("v1", "Namespace", "", "gpu-operator", mutators...)
+}
+
+func runtimeClass(name string, mutators ...func(*metav1.PartialObjectMetadata)) client.Object {
+	return object("node.k8s.io/v1", "RuntimeClass", "", name, mutators...)
 }
 
 func crd(name string, mutators ...func(*metav1.PartialObjectMetadata)) client.Object {
@@ -82,6 +101,7 @@ func crds(mutators ...func(*metav1.PartialObjectMetadata)) []client.Object {
 var (
 	isOperator = label("app.kubernetes.io/component", "gpu-operator")
 	isNFD      = label("app.kubernetes.io/name", "node-feature-discovery")
+	isOfOurs   = ownedBy("nvidia.com/v1", "ClusterPolicy", "cluster-policy")
 )
 
 // shootWith returns a client whose scheme knows no kind. If fail returns an error for the kind of a request, the request
@@ -101,6 +121,8 @@ func shootWith(fail func(kind string) error, objects ...client.Object) client.Cl
 				if err := fail(list.GetObjectKind().GroupVersionKind().Kind); err != nil {
 					return err
 				}
+				// The user of the shoot decides how many objects there are, and how large they are.
+				Expect((&client.ListOptions{}).ApplyOptions(opts).Limit).To(BeNumerically("~", 25, 3), "every list needs a limit")
 				if err := c.List(ctx, list, opts...); err != nil {
 					return err
 				}
@@ -172,6 +194,24 @@ var _ = Describe("Find", func() {
 			[]client.Object{operatorNamespace()},
 			"Namespace gpu-operator"),
 		Entry("another namespace", []client.Object{object("v1", "Namespace", "", "tenant")}),
+		Entry("RuntimeClasses that the operator would take over",
+			[]client.Object{runtimeClass("nvidia"), runtimeClass("nvidia-cdi"), runtimeClass("nvidia-legacy")},
+			"RuntimeClass nvidia",
+			"RuntimeClass nvidia-cdi",
+			"RuntimeClass nvidia-legacy"),
+		Entry("another RuntimeClass", []client.Object{runtimeClass("gvisor")}),
+		// They stay for a moment after the operator is gone.
+		Entry("the RuntimeClasses of our operator",
+			[]client.Object{runtimeClass("nvidia", isOfOurs), runtimeClass("nvidia-cdi", isOfOurs), runtimeClass("nvidia-legacy", isOfOurs)}),
+		Entry("a RuntimeClass of another ClusterPolicy",
+			[]client.Object{runtimeClass("nvidia", ownedBy("nvidia.com/v1", "ClusterPolicy", "theirs"))},
+			"RuntimeClass nvidia"),
+		Entry("a RuntimeClass of another kind",
+			[]client.Object{runtimeClass("nvidia", ownedBy("example.com/v1", "ClusterPolicy", "cluster-policy"))},
+			"RuntimeClass nvidia"),
+		Entry("a RuntimeClass that only refers to our ClusterPolicy",
+			[]client.Object{runtimeClass("nvidia", isOfOurs, func(o *metav1.PartialObjectMetadata) { o.OwnerReferences[0].Controller = nil })},
+			"RuntimeClass nvidia"),
 		Entry("a ClusterPolicy",
 			append(crds(origin(ourOrigin)), clusterPolicy("theirs")),
 			"ClusterPolicy theirs"),
@@ -204,6 +244,56 @@ var _ = Describe("Find", func() {
 			"Namespace gpu-operator"),
 	)
 
+	// A control plane migration deletes our ManagedResource, but keeps its objects.
+	DescribeTable("when a control plane migration has kept our installation",
+		func(ctx SpecContext, others []client.Object, expected ...string) {
+			kept := append(crds(origin("old-seed:"+ourOrigin)),
+				operatorNamespace(origin("old-seed:"+ourOrigin)),
+				clusterPolicy("cluster-policy", origin("old-seed:"+ourOrigin)))
+			Expect(foreign.Find(ctx, shootWith(neverFail, append(kept, others...)...), controlPlaneNamespace, false)).To(HaveExactElements(expected))
+		},
+		Entry("nothing else", nil),
+		Entry("what is accepted after the installation, too",
+			[]client.Object{deployment("tenant", "nfd-master", isNFD), deployment("tenant", "operator", isOperator), runtimeClass("nvidia")}),
+		Entry("a second ClusterPolicy", []client.Object{clusterPolicy("theirs")}, "ClusterPolicy theirs"),
+		Entry("a GPUCluster", []client.Object{gpuCluster("theirs")}, "GPUCluster theirs"),
+	)
+
+	It("doesn't take our namespace for an installation while it is being deleted", func(ctx SpecContext) {
+		shoot := shootWith(neverFail, operatorNamespace(origin(ourOrigin), beingDeleted), deployment("tenant", "nfd-master", isNFD))
+		Expect(foreign.Find(ctx, shoot, controlPlaneNamespace, false)).To(HaveExactElements("Deployment tenant/nfd-master"))
+	})
+
+	// The resource manager creates the namespace first and the ClusterPolicy last, so this is left over from an installation
+	// that never finished. What a tenant has installed since isn't ours to take over.
+	DescribeTable("doesn't take our namespace alone for an installation",
+		func(ctx SpecContext, others []client.Object, expected ...string) {
+			shoot := shootWith(neverFail, append([]client.Object{operatorNamespace(origin(ourOrigin))}, others...)...)
+			Expect(foreign.Find(ctx, shoot, controlPlaneNamespace, false)).To(HaveExactElements(expected))
+		},
+		Entry("nothing else", nil),
+		Entry("a tenant's NFD and RuntimeClass",
+			append(crds(origin(ourOrigin)), deployment("tenant", "nfd-master", isNFD), runtimeClass("nvidia")),
+			"Deployment tenant/nfd-master", "RuntimeClass nvidia"),
+		Entry("a tenant's NFD, while our ClusterPolicy is being deleted",
+			append(crds(origin(ourOrigin)), clusterPolicy("cluster-policy", origin(ourOrigin), beingDeleted), deployment("tenant", "nfd-master", isNFD)),
+			"Deployment tenant/nfd-master"),
+	)
+
+	It("knows the RuntimeClass and the owner that our settings lead to", func(ctx SpecContext) {
+		objects, err := gpuoperator.Objects(gpuoperator.Config{KubernetesVersion: "1.37.0"})
+		Expect(err).NotTo(HaveOccurred())
+		i := slices.IndexFunc(objects, func(o *unstructured.Unstructured) bool { return o.GetKind() == "ClusterPolicy" })
+		Expect(i).NotTo(Equal(-1))
+		policy := objects[i]
+		name, _, err := unstructured.NestedString(policy.Object, "spec", "operator", "runtimeClass")
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(foreign.Find(ctx, shootWith(neverFail, runtimeClass(name)), controlPlaneNamespace, false)).To(HaveExactElements("RuntimeClass " + name))
+		ours := runtimeClass(name, ownedBy(policy.GetAPIVersion(), policy.GetKind(), policy.GetName()))
+		Expect(foreign.Find(ctx, shootWith(neverFail, ours), controlPlaneNamespace, false)).To(BeEmpty())
+	})
+
 	DescribeTable("after the installation",
 		func(ctx SpecContext, objects []client.Object, expected ...string) {
 			Expect(foreign.Find(ctx, shootWith(neverFail, objects...), controlPlaneNamespace, true)).To(HaveExactElements(expected))
@@ -218,6 +308,7 @@ var _ = Describe("Find", func() {
 		Entry("anything else",
 			append(crds(),
 				operatorNamespace(),
+				runtimeClass("nvidia"),
 				deployment("kube-system", "nfd-master", isNFD),
 				deployment("tenant", "operator", isOperator),
 			)),
@@ -258,6 +349,7 @@ var _ = Describe("Find", func() {
 		Entry("GPUCluster", false, "GPUCluster", apierrors.NewInternalError(errors.New("broken"))),
 		Entry("Deployment", false, "Deployment", apierrors.NewInternalError(errors.New("broken"))),
 		Entry("CRD", false, "CustomResourceDefinition", apierrors.NewInternalError(errors.New("broken"))),
+		Entry("RuntimeClass", false, "RuntimeClass", apierrors.NewInternalError(errors.New("broken"))),
 		Entry("Namespace", false, "Namespace", apierrors.NewInternalError(errors.New("broken"))),
 		Entry("ClusterPolicy after the installation", true, "ClusterPolicy", apierrors.NewInternalError(errors.New("broken"))),
 		Entry("GPUCluster after the installation", true, "GPUCluster", apierrors.NewInternalError(errors.New("broken"))),

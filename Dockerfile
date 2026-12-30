@@ -23,5 +23,7 @@ FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c86
 LABEL org.opencontainers.image.source="https://github.com/opendefensecloud/gardener-extension-gpu-nvidia"
 
 COPY --from=builder /src/bin/gardener-extension-gpu-nvidia /gardener-extension-gpu-nvidia
+# The binary contains NVIDIA's chart, and its licence asks to pass on a copy.
+COPY LICENSE NOTICE.md /
 
 ENTRYPOINT ["/gardener-extension-gpu-nvidia"]

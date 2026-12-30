@@ -76,7 +76,7 @@ func registration(options AddOptions) (healthcheck.DefaultAddArgs, []healthcheck
 		},
 		{
 			ConditionType: string(gardencorev1beta1.ShootSystemComponentsHealthy),
-			HealthCheck:   NewInstallationCheck(installationDeadline),
+			HealthCheck:   NewInstallationCheck(installationDeadline, clock.RealClock{}),
 		},
 	}
 }

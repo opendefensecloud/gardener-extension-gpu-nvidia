@@ -46,7 +46,8 @@ var _ = Describe("Registration", func() {
 		Expect(checks[0].HealthCheck).To(PointTo(BeAssignableToTypeOf(nodeCheck{})))
 		Expect(checks[0].HealthCheck.(*nodeCheck).deadline).To(Equal(time.Minute))
 		Expect(checks[1].ConditionType).To(Equal("SystemComponentsHealthy"))
-		Expect(checks[1].HealthCheck).To(Equal(NewInstallationCheck(15 * time.Minute)))
+		Expect(checks[1].HealthCheck).To(PointTo(BeAssignableToTypeOf(installationCheck{})))
+		Expect(checks[1].HealthCheck.(*installationCheck).deadline).To(Equal(15 * time.Minute))
 	})
 
 	It("gives nodes 15 minutes by default", func() {

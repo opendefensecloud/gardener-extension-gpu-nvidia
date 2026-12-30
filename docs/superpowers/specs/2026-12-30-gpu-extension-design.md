@@ -4,7 +4,7 @@ Status: approved by the maintainer on 2026-12-30.
 
 This design builds on the [handover](../../handoffs/2026-12-30-gpu-extension-handover.md) and answers its nine open decisions. Where the two differ, this document applies.
 
-The claims about Gardener, the GPU Operator and the driver installer were checked by reading the source code of the pinned versions. Nothing has run on a cluster or a GPU node yet. Points marked *(inferred)* follow from code but were not observed. Points marked *(author's call)* were not discussed with the maintainer and are open to correction.
+The claims about Gardener, the GPU Operator and the driver installer were checked by reading the source code of the pinned versions. When this was written, nothing had run on a cluster or a GPU node. The [README](../../../README.md) says what has been tested since. Points marked *(inferred)* follow from code but were not observed. Points marked *(author's call)* were not discussed with the maintainer and are open to correction.
 
 ## Intent
 
@@ -113,7 +113,7 @@ The steps run in this order:
 6. **Our ManagedResource doesn't exist yet:** look for a foreign installation. If there is one, install nothing and return success.
 7. **Write the ManagedResource.** Don't wait for it to be applied or healthy *(author's call)*: a new shoot has no nodes yet, and a failed apply still reaches the Shoot's status. gardenlet reports it, or our installation check does if it reports another problem (see [Health](#health)).
 
-Steps 4 and 5 *(author's call)* stop the Shoot's reconcile until a retry succeeds, and the user sees a failed operation for that time. Both clear up without help. Step 4 only happens when a GPU pool returns shortly after the last one was removed.
+Steps 4 and 5 *(author's call)* stop the Shoot's reconcile until a retry succeeds, and the user sees a failed operation for that time. Both clear up without help, unless the namespace `gpu-operator` can't terminate, for example because of a broken APIService in the shoot. The error of step 4 names the namespace. Step 4 only happens when a GPU pool returns shortly after the last one was removed.
 
 Step 3 doesn't wait because gardenlet touches the workers only after our reconcile succeeds, and gives us 3 minutes. A GPU node that isn't responding could hold up the removal and so block the very step that replaces that node.
 
@@ -136,8 +136,13 @@ Gardener's resource manager doesn't check who owns an object. It would overwrite
 - a Deployment in any namespace with the label `app.kubernetes.io/component=gpu-operator` or `app.kubernetes.io/name=node-feature-discovery`
 - any of the 8 CRDs, including ones left behind by an earlier uninstall
 - the namespace `gpu-operator` *(author's call)*, because we would otherwise take over a tenant's namespace and later delete it
+- the RuntimeClasses `nvidia`, `nvidia-cdi` and `nvidia-legacy`, for example from NVIDIA's standalone device plugin. The operator would overwrite them and make our `ClusterPolicy` their owner, so they would be deleted with it. The operator's own don't have our annotation, but we recognise them by that owner.
 
 The origin annotation has the form `[<cluster-id>:]<namespace>/<name>`. We compare namespace and name and ignore the cluster ID, because that changes with a control plane migration.
+
+After a control plane migration, our ManagedResource is gone, but its objects are still in the shoot. So if the namespace `gpu-operator` and the `ClusterPolicy` are ours and aren't being deleted, ours counts as installed, and only what conflicts with an installation counts as foreign (see [Health](#health)). Otherwise, an NFD that a tenant has installed after ours would keep Restore from taking over our installation, and nobody would update or remove it.
+
+We read at most 25 objects per list, because the tenant decides how many there are, and one process serves all shoots of a seed. That is enough to find a foreign installation, but not to count its objects.
 
 NFD alone counts as a conflict: the driver images are only found with our own NFD rule. If a second installation appears after ours, we report it and never remove ours. A tenant who wants to keep their own operator needs a Shoot that doesn't name this extension.
 
@@ -180,10 +185,10 @@ The operator's own status isn't enough. `ClusterPolicy` stays "not ready" after 
 
 It looks at the nodes of supported GPU pools, found through the label `worker.gardener.cloud/pool`. A node works if its allocatable `nvidia.com/gpu` is at least the `gpu` count of its own machine type in the CloudProfile. Comparing it with the node's capacity isn't enough: the capacity only counts the GPUs that the device plugin found when it started.
 
-- **Skipped:** nodes that are being deleted, and nodes whose own machine type has no GPU, which happens while a pool changes its machine type.
+- **Skipped:** nodes that are being deleted, nodes whose own machine type has no GPU, which happens while a pool changes its machine type, and failed nodes that Gardener preserves on purpose.
 - **Deadline:** 15 minutes per node, counted from the moment the check first sees the node `Ready` but without all its GPUs. This covers new nodes and working nodes that lose a GPU. One failed GPU out of four counts as broken. The landscape can change the value in the chart. It is a guess until it has been measured on a real node.
 - **Before the deadline:** `Progressing`. **After it:** `False`, with the node, the pool and the likely reason. The reason comes from the driver pod, for example an image that can't be pulled. It only affects the text.
-- **While any node of the shoot isn't `Ready`,** the check reports `True` *(author's call)*, and the deadlines keep running. gardenlet stops at the first extension condition that isn't `True`, so our message would otherwise hide Gardener's own.
+- **While any node of the shoot isn't `Ready`,** the check reports `True` *(author's call)*, and the deadlines keep running. gardenlet stops at the first extension condition that isn't `True`, so our message would otherwise hide Gardener's own. Preserved failed nodes don't count here, because gardenlet reports other problems before those, too.
 
 Three properties of this check to know when building it:
 
@@ -197,7 +202,7 @@ All rows are evaluated, the messages are joined, and the worst status wins:
 
 | Situation | Status |
 |---|---|
-| Foreign installation found, before or after ours | `False` at once, naming the objects. If ours doesn't exist, the other rows are skipped. |
+| Foreign installation found, before or after ours | `False` at once, naming the objects. If ours doesn't exist, the other rows are skipped. If no GPU pool is supported either, the message doesn't ask to remove the objects, because nothing would be installed then. |
 | A GPU pool with another OS or architecture | `False` at once, naming the pool. If Garden Linux GPU pools exist too, the message warns about the mix. |
 | A GPU pool with an unlisted OS version | `False` at once, naming the version and the supported ones |
 | ManagedResource missing although it is needed | `Progressing`, `False` after 15 minutes |
@@ -205,6 +210,7 @@ All rows are evaluated, the messages are joined, and the worst status wins:
 | None of these | `True` |
 
 - **The OS version comes from the worker pool in the Shoot,** so a pool with zero nodes is reported too. The one exception is a node of that version that already offers its GPUs: then nothing is reported. Its version is read from `status.nodeInfo.osImage` *(inferred, to be proven on a real node)*.
+- **The check counts the 15 minutes itself,** like the node check, and keeps the start in memory. The library's timer starts again after every error, for example when the shoot's API server doesn't answer once. The time starts again for a new installation and after hibernation.
 - **`OperandNotReady` isn't reported,** because it is normal after every chart update. The node check covers what matters.
 - **After ours is installed,** only a second `ClusterPolicy` or a `GPUCluster` that isn't ours counts as foreign.
 - **With a foreign installation and none of ours,** the node check reports `True` *(author's call)*, because those nodes aren't ours to judge.
@@ -284,7 +290,7 @@ When it applies:
 - **A GPU pool gets no driver and no warning** if the Shoot doesn't name the extension.
 - **Every machine type with `gpu` above 0 is treated as NVIDIA.** GPUs attached separately on GCP aren't detected.
 - **All GPU pools of a shoot need Garden Linux on amd64.** The operator reads the OS from one node and uses it for all.
-- **An existing GPU Operator, NFD, their leftover CRDs or a namespace called `gpu-operator`** block the installation until they are removed. Whoever wants to keep their own operator needs a Shoot that doesn't name this extension.
+- **An existing GPU Operator, NFD, their leftover CRDs, a namespace called `gpu-operator` or a RuntimeClass called `nvidia`, `nvidia-cdi` or `nvidia-legacy`** block the installation until they are removed. Whoever wants to keep their own operator needs a Shoot that doesn't name this extension.
 - **An OS image must not be offered before its driver exists** and a release of this extension lists it. Otherwise, an OS update takes the GPUs away from running workloads.
 
 In operation:

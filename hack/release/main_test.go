@@ -35,6 +35,8 @@ func repo(grypeConfig string) string {
 	charts := filepath.Join(dir, "pkg", "gpuoperator")
 	Expect(os.MkdirAll(charts, 0o700)).To(Succeed())
 	Expect(os.WriteFile(filepath.Join(charts, "gpu-operator-v1.2.3.tgz"), nil, 0o600)).To(Succeed())
+	goMod := "require (\n\tgithub.com/gardener/gardener v1.200.3\n\tgithub.com/gardener/gardener/pkg/apis v1.200.4\n)\n"
+	Expect(os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o600)).To(Succeed())
 	return dir
 }
 
@@ -127,6 +129,7 @@ var _ = Describe("notes", func() {
 		Expect(notes).To(ContainSubstring(image + ":v0.1.0@" + digest("1")))
 		Expect(notes).To(ContainSubstring(chart + ":v0.1.0@" + digest("4")))
 		Expect(notes).To(ContainSubstring("extension.yaml"))
+		Expect(notes).To(ContainSubstring("| Gardener, built and tested with | v1.200.3 |"))
 		Expect(notes).To(ContainSubstring("| NVIDIA GPU Operator | v1.2.3 |"))
 		Expect(notes).To(ContainSubstring("| NVIDIA driver branch | " + osversions.Driver() + " |"))
 		Expect(notes).To(ContainSubstring("| Garden Linux NVIDIA installer | " + osversions.Installer() + " |"))
@@ -137,6 +140,7 @@ var _ = Describe("notes", func() {
 		notes, err := execute(repo(""), args...)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(notes).To(ContainSubstring("hasn't run on a node with a real GPU yet"))
+		Expect(notes).To(ContainSubstring("hasn't run in a Gardener landscape either"))
 		Expect(notes).To(ContainSubstring("only covers the image of this extension, not NVIDIA's images"))
 	})
 
@@ -199,9 +203,17 @@ var _ = Describe("notes", func() {
 		Expect(err).To(MatchError(ContainSubstring("gpu-operator-*.tgz")))
 	})
 
+	It("fails if it can't tell the version of Gardener", func() {
+		dir := repo("")
+		Expect(os.WriteFile(filepath.Join(dir, "go.mod"), []byte("require github.com/gardener/gardener/pkg/apis v1.200.4\n"), 0o600)).To(Succeed())
+		_, err := execute(dir, args...)
+		Expect(err).To(MatchError(And(ContainSubstring("go.mod"), ContainSubstring("github.com/gardener/gardener"))))
+	})
+
 	It("works in this repo", func() {
 		var out bytes.Buffer
 		Expect(run(filepath.Join("..", ".."), args, time.Now(), &out)).To(Succeed())
+		Expect(out.String()).To(MatchRegexp(`\| Gardener, built and tested with \| v\d+\.\d+\.\d+ \|`))
 		Expect(out.String()).To(MatchRegexp(`\| NVIDIA GPU Operator \| v\d+\.\d+\.\d+ \|`))
 	})
 })

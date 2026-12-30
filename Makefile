@@ -27,7 +27,11 @@ test: ## Run the unit tests.
 	go test -race ./...
 
 .PHONY: test-integration
-test-integration: ## Run the integration tests. They start an API server, so they refuse to run outside of CI.
+test-integration: ## Run the integration tests. They start an API server, so they refuse to run outside of GitHub Actions.
+	@if [ "$$CI" != true ] || [ "$$GITHUB_ACTIONS" != true ]; then \
+		echo 'The integration tests start a Kubernetes API server and only run in GitHub Actions.' >&2; \
+		exit 1; \
+	fi
 	assets="$$(go run sigs.k8s.io/controller-runtime/tools/setup-envtest@$(SETUP_ENVTEST_VERSION) use --print path $(ENVTEST_K8S_VERSION))" && \
 	KUBEBUILDER_ASSETS="$$assets" go test -tags integration -count 1 -timeout 12m ./test/integration -ginkgo.timeout=10m
 

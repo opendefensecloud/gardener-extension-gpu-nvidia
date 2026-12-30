@@ -216,6 +216,7 @@ jobs:
         run: |
           name="${CHART##*/}"
           sed -i "s|^  tag: .*|  tag: $GITHUB_REF_NAME@$IMAGE_DIGEST|" "charts/$name/values.yaml"
+          cp LICENSE NOTICE.md "charts/$name/"
           helm package "charts/$name" --version "$GITHUB_REF_NAME" --app-version "$GITHUB_REF_NAME"
           helm template "$name-$GITHUB_REF_NAME.tgz" | grep --fixed-strings "image: $IMAGE:$GITHUB_REF_NAME@$IMAGE_DIGEST"
 
