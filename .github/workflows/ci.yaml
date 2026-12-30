@@ -133,9 +133,11 @@ jobs:
           jq -e -s 'length == 2 and all(.[]; .matches == [])' grype-amd64.json grype-arm64.json
 
   # Runs the extension with the real resource manager and GPU Operator. If it fails, its log has the state of the cluster.
+  # That needs some time after the limit of the tests in run.sh.
   e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Not ubuntu-latest, because this has to pass before a release, and it depends on the kernel and Docker of the runner.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -164,7 +166,7 @@ jobs:
   # pull request.
   e2e-mock-gpu:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

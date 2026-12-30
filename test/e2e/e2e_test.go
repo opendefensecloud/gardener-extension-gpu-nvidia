@@ -53,6 +53,9 @@ const (
 	operatorNamespace = "gpu-operator"
 	// gpuPool is the name of the worker pool with GPUs in manifests/cluster.yaml.
 	gpuPool = "gpu"
+	// imageTimeout is for steps that wait for images from a registry. After a few failures, the kubelet tries again only
+	// every few minutes.
+	imageTimeout = 10 * time.Minute
 )
 
 func TestE2E(t *testing.T) {
@@ -140,7 +143,7 @@ var _ = Describe("A shoot with a GPU pool", Ordered, func() {
 	})
 
 	It("gets the GPU Operator", func(ctx SpecContext) {
-		Eventually(ctx, managedResourceError).Should(Succeed())
+		Eventually(ctx, managedResourceError).WithTimeout(imageTimeout).Should(Succeed())
 	})
 
 	It("asks for the driver image of its kernel and of Garden Linux", func(ctx SpecContext) {
@@ -160,10 +163,20 @@ var _ = Describe("A shoot with a GPU pool", Ordered, func() {
 	})
 
 	It("reports the missing driver after the deadline, and nothing else", func(ctx SpecContext) {
-		Eventually(ctx, condition(gardencorev1beta1.ShootEveryNodeReady)).Should(And(
+		// The driver pod first needs the images of its init containers.
+		Eventually(ctx, condition(gardencorev1beta1.ShootEveryNodeReady)).WithTimeout(imageTimeout).Should(And(
 			HaveField("Status", gardencorev1beta1.ConditionFalse),
 			HaveField("Message", ContainSubstring("The image "+driverImage+" of its driver pod can't be pulled")),
 		))
+
+		// run.sh sets the deadline to one minute, and it can't start before the Extension exists. The check runs every 30
+		// seconds, so a deadline that ends too early shows after 30 seconds. The rest is tolerance for the runner's clock.
+		missing, err := condition(gardencorev1beta1.ShootEveryNodeReady)(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		extension := newExtension()
+		Expect(seed.Get(ctx, client.ObjectKeyFromObject(extension), extension)).To(Succeed())
+		Expect(missing.LastTransitionTime.Time).To(BeTemporally(">=", extension.CreationTimestamp.Add(50*time.Second)))
+
 		// The GPU Operator itself works. If it reported an error, this would become False after some minutes.
 		Eventually(ctx, condition(gardencorev1beta1.ShootSystemComponentsHealthy)).Should(HaveField("Status", gardencorev1beta1.ConditionTrue))
 	})
@@ -200,9 +213,21 @@ var _ = Describe("A shoot with a GPU pool", Ordered, func() {
 			Expect(seed.Get(ctx, client.ObjectKey{Name: name}, crd)).To(Succeed(), name)
 			Expect(crd.DeletionTimestamp).To(BeNil(), name)
 		}
+
+		// Only a successful check ends the False from before. Without one, the shoot would stay unhealthy.
+		Eventually(ctx, condition(gardencorev1beta1.ShootEveryNodeReady)).Should(HaveField("Status", gardencorev1beta1.ConditionTrue))
+		Eventually(ctx, condition(gardencorev1beta1.ShootSystemComponentsHealthy)).Should(HaveField("Status", gardencorev1beta1.ConditionTrue))
 	})
 
-	// This comes last, so that the log has everything that the extension does.
+	It("lets go of its Extension", func(ctx SpecContext) {
+		extension := newExtension()
+		Expect(seed.Delete(ctx, extension)).To(Succeed())
+		Eventually(ctx, func(ctx context.Context) error {
+			return seed.Get(ctx, client.ObjectKeyFromObject(extension), extension)
+		}).Should(BeNotFoundError())
+	})
+
+	// This comes last, so that the log has everything that the extension does, from the installation to the deletion.
 	It("never needs a permission that the extension lacks", func(ctx SpecContext) {
 		pods := &corev1.PodList{}
 		Expect(seed.List(ctx, pods, client.InNamespace(extensionNamespace))).To(Succeed())

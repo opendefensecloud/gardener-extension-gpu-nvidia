@@ -5,7 +5,8 @@
 # pkg/component/gardener/resourcemanager in github.com/gardener/gardener, but without the controllers and webhooks that
 # have nothing to do with ManagedResources. The argument of our webhook is missing on purpose.
 #
-# run.sh replaces ${GARDENER_VERSION} and creates the Secret with the certificate.
+# run.sh replaces ${GARDENER_VERSION} and creates the Secret with the certificate. The version is the one in go.mod. The
+# image has no digest, because somebody would have to change it by hand with every new version.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

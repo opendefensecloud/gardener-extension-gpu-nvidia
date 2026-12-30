@@ -8,8 +8,9 @@
 
 set -euo pipefail
 
-if [[ "${CI:-}" != "true" ]]; then
-  echo 'This script creates a Kubernetes cluster and only runs in CI, where the environment variable CI is "true".' >&2
+# People also set CI on their own machines, but only GitHub's runners have GITHUB_ACTIONS.
+if [[ "${CI:-}" != "true" || "${GITHUB_ACTIONS:-}" != "true" ]]; then
+  echo 'This script creates a Kubernetes cluster and only runs in CI, where the environment variables CI and GITHUB_ACTIONS are "true".' >&2
   exit 1
 fi
 
@@ -59,7 +60,20 @@ create_cluster() {
   install_tool kubectl "https://dl.k8s.io/release/$kubectl_version/bin/linux/amd64/kubectl" "$kubectl_sha256"
   # All nodes share the limits of the runner, see "too many open files" in the known issues of kind.
   sudo sysctl --write fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=524288
-  kind create cluster --name "$cluster" --image "$node_image" --kubeconfig "$KUBECONFIG" --config - --wait 3m
+  if kind create cluster --name "$cluster" --image "$node_image" --kubeconfig "$KUBECONFIG" --config - --wait 3m --retain; then
+    return
+  fi
+  # There is no kubeconfig yet, so finish can't show anything. But --retain has kept the nodes, and they have more logs
+  # than the output of kind.
+  set +e
+  local node log
+  kind export logs "$work/logs" --name "$cluster"
+  for node in $(kind get nodes --name "$cluster"); do
+    for log in kubelet containerd; do
+      show "Log of $log on $node" tail -n 200 "$work/logs/$node/$log.log"
+    done
+  done
+  exit 1
 }
 
 # show prints the output of a command under a heading that can be folded in the log of GitHub.
@@ -82,6 +96,12 @@ show_cluster() {
     for pod in $(kubectl --namespace "$namespace" get pods --output name); do
       show "Log of $pod in $namespace" \
         kubectl --namespace "$namespace" logs "$pod" --all-containers --ignore-errors --prefix --tail=500
+      # The log from before a restart says why a container crashed.
+      if kubectl --namespace "$namespace" get "$pod" \
+        --output jsonpath='{.status.initContainerStatuses[*].restartCount} {.status.containerStatuses[*].restartCount}' | grep --quiet '[1-9]'; then
+        show "Previous log of $pod in $namespace" \
+          kubectl --namespace "$namespace" logs "$pod" --previous --all-containers --ignore-errors --prefix --tail=200
+      fi
     done
   done
 }

@@ -22,6 +22,8 @@ worker="$cluster-worker"
 diagnose() {
   show "Extension" kubectl --namespace "$control_plane_namespace" get extensions.extensions.gardener.cloud --output yaml
   show "ManagedResource" kubectl --namespace "$control_plane_namespace" get managedresources.resources.gardener.cloud --output yaml
+  show "ClusterPolicy" kubectl get clusterpolicies.nvidia.com --output yaml
+  show "Kubelet of $worker" docker exec "$worker" journalctl --unit kubelet --no-pager --lines 200
   show_cluster "$extension_namespace" "$control_plane_namespace" gpu-operator
 }
 
@@ -60,14 +62,14 @@ nodes:
 YAML
 
 # Make the worker node look like Garden Linux, for Node Feature Discovery and for the kubelet. Both read
-# /etc/os-release, which is a link to the other file on kind's nodes. The real file has no VERSION_ID. With it, Node
-# Feature Discovery also makes the label that our own rule has to replace, or else the driver image has another tag.
+# /etc/os-release, which is a link to the other file on kind's nodes. Like the real file, this one has no VERSION_ID, so
+# the label for it can only come from our own rule.
 docker exec --interactive "$worker" sh -c 'cat > /usr/lib/os-release && ln -sf ../usr/lib/os-release /etc/os-release' <<EOF_OS_RELEASE
 ID=gardenlinux
 ID_LIKE=debian
 NAME="Garden Linux"
 PRETTY_NAME="Garden Linux $os_version"
-VERSION_ID=$os_version
+IMAGE_VERSION=$os_version
 GARDENLINUX_VERSION=$os_version
 EOF_OS_RELEASE
 docker exec "$worker" systemctl restart kubelet
@@ -118,4 +120,4 @@ done
 kubectl --namespace "$control_plane_namespace" rollout status deployment/gardener-resource-manager --timeout=3m
 
 cd test/e2e
-E2E_KUBECONFIG="$KUBECONFIG" E2E_DRIVER_IMAGE="$driver_image" "$work/e2e.test" -ginkgo.v -ginkgo.timeout=15m
+E2E_KUBECONFIG="$KUBECONFIG" E2E_DRIVER_IMAGE="$driver_image" "$work/e2e.test" -ginkgo.v -ginkgo.timeout=25m
