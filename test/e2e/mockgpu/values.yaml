@@ -1,0 +1,49 @@
+# Copyright 2026 NVIDIA CORPORATION
+# SPDX-License-Identifier: Apache-2.0
+#
+# Settings that let the GPU Operator work with the mock GPUs of nvml-mock instead of installing a driver. The reasons
+# are in https://github.com/NVIDIA/k8s-test-infra/blob/v0.10.0/docs/guides/gpu-operator.md.
+#
+# Copied from docs/guides/with-gpu-operator/gpu-operator-values.yaml in that repository. Changed: only the comments.
+driver:
+  enabled: false
+toolkit:
+  enabled: false
+dcgm:
+  enabled: false
+dcgmExporter:
+  enabled: true
+  env:
+  - name: DCGM_EXPORTER_COLLECT_INTERVAL
+    value: "5000"
+mig:
+  strategy: none
+migManager:
+  enabled: false
+nodeStatusExporter:
+  enabled: false
+cdi:
+  enabled: true
+  default: true
+devicePlugin:
+  enabled: true
+  config:
+    name: ""
+gfd:
+  enabled: true
+  env:
+  - name: GFD_MACHINE_TYPE_FILE
+    value: "/etc/nvml-mock/machine-type"
+validator:
+  driver:
+    env:
+    - name: DISABLE_DEV_CHAR_SYMLINK_CREATION
+      value: "true"
+  toolkit:
+    env:
+    - name: NVIDIA_VISIBLE_DEVICES
+      value: "all"
+  cuda:
+    env:
+    - name: WITH_WORKLOAD
+      value: "false"

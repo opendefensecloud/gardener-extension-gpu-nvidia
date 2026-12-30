@@ -131,3 +131,50 @@ jobs:
         run: |
           jq -r '.matches[] | [.vulnerability.severity, .vulnerability.id, .artifact.name, .artifact.version] | @tsv' grype-amd64.json grype-arm64.json
           jq -e -s 'length == 2 and all(.[]; .matches == [])' grype-amd64.json grype-arm64.json
+
+  # Runs the extension with the real resource manager and GPU Operator. If it fails, its log has the state of the cluster.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - name: Set the version
+        run: echo "EFFECTIVE_VERSION=$(cat VERSION)-${GITHUB_SHA}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build for linux/amd64
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          build-args: EFFECTIVE_VERSION=${{ env.EFFECTIVE_VERSION }}
+          load: true
+          tags: gardener-extension-gpu-nvidia:amd64
+      - name: Tests on kind
+        run: test/e2e/run.sh
+
+  # Runs the GPU Operator with NVIDIA's mock GPUs. This depends on tools that may not be stable, so it can't block a
+  # pull request.
+  e2e-mock-gpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - name: Test on kind
+        run: test/e2e/mockgpu/run.sh

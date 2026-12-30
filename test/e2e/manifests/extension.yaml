@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: Contributors to the gardener-extension-gpu-nvidia project
+# SPDX-License-Identifier: Apache-2.0
+#
+# What gardenlet creates for a shoot that has our extension.
+apiVersion: extensions.gardener.cloud/v1alpha1
+kind: Extension
+metadata:
+  name: gpu-nvidia
+  namespace: shoot--e2e--gpu
+  annotations:
+    # Without this, our controller leaves the resource alone.
+    gardener.cloud/operation: reconcile
+spec:
+  type: gpu-nvidia
