@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # The builder runs on the native platform and cross-compiles, so that no emulation is needed.
-FROM --platform=$BUILDPLATFORM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.4@sha256:0000000000000000000000000000000000000000000000000000000000000000 AS builder
 
 # Fail instead of downloading another toolchain if go.mod needs a newer one than this image has.
 ENV GOTOOLCHAIN=local

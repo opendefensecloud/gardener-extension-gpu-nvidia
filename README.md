@@ -11,11 +11,11 @@ To do that, it installs NVIDIA's [GPU Operator](https://github.com/NVIDIA/gpu-op
 
 | What | Requirement |
 |---|---|
-| Gardener | gardenlet v1.156.1 or newer. This is the version that the extension is built and tested with, and Gardener's [version skew policy](https://github.com/gardener/gardener/blob/v1.156.1/docs/deployment/version_skew_policy.md#supported-gardener-extension-versions) asks for a gardenlet that is at least as new. The chart refuses to install on older ones. Older releases of the extension accept older gardenlets, see their README. |
-| Garden | Managed by [gardener-operator](https://github.com/gardener/gardener/blob/v1.156.1/docs/concepts/operator.md), because the registration uses its `Extension` resource. |
+| Gardener | gardenlet v1.156.0 or newer. This is the version that the extension is built and tested with, and Gardener's [version skew policy](https://github.com/gardener/gardener/blob/v1.156.0/docs/deployment/version_skew_policy.md#supported-gardener-extension-versions) asks for a gardenlet that is at least as new. The chart refuses to install on older ones. Older releases of the extension accept older gardenlets, see their README. |
+| Garden | Managed by [gardener-operator](https://github.com/gardener/gardener/blob/v1.156.0/docs/concepts/operator.md), because the registration uses its `Extension` resource. |
 | Kubernetes version of the shoot | 1.35 to 1.37 |
 | GPU nodes | Garden Linux on amd64, in one of the [versions with a driver image](pkg/osversions/versions.yaml) |
-| CloudProfile | The machine type has its number of GPUs in the field `gpu`. The machine image is called `gardenlinux`, and its version is the one of Garden Linux, such as 2150.19.0. |
+| CloudProfile | The machine type has its number of GPUs in the field `gpu`. The machine image is called `gardenlinux`, and its version is the one of Garden Linux, such as 2150.15.0. |
 | Network | The seed can pull from `ghcr.io`, and the nodes of the shoot from `ghcr.io`, `nvcr.io` and `registry.k8s.io`. |
 
 Self-hosted shoots (`gardenadm bootstrap`) aren't supported. The extension adds an argument to the shoot's gardener-resource-manager, and theirs would crash with it.
@@ -66,7 +66,7 @@ spec:
         architecture: amd64
         image:
           name: gardenlinux
-          version: 2150.19.0
+          version: 2150.15.0
 ```
 
 [example/shoot.yaml](example/shoot.yaml) is a complete Shoot. A pod then requests a GPU like this:
@@ -91,7 +91,7 @@ If the extension reports `False`, Gardener puts `Extension extension (<namespace
 
 **`SystemComponentsHealthy`** says whether the GPU Operator is installed and can serve all GPU worker pools. Examples:
 
-> This version of the extension knows no driver for the Garden Linux version of these worker pools: gpu (2150.16.0). It knows drivers for 2150.19.0, …
+> This version of the extension knows no driver for the Garden Linux version of these worker pools: gpu (2150.16.0). It knows drivers for 2150.15.0, …
 
 > GPU nodes need Garden Linux on amd64, so these worker pools can't use their GPUs: gpu (ubuntu on amd64).
 

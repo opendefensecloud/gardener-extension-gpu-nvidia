@@ -53,7 +53,7 @@ jobs:
   propose:
     needs: compute
     # The branches and the issue belong to main. On other branches, only the checks run.
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/test/daily-update' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

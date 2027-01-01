@@ -32,4 +32,4 @@ spec:
         architecture: amd64
         image:
           name: gardenlinux
-          version: 2150.19.0
+          version: 2150.15.0
