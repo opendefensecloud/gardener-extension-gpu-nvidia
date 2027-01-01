@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # The Garden Linux versions with a driver image, their kernel and the digest of that image.
-# installer and driver are set by hand. "go run ./hack/osversions" generates the versions.
+# "go run ./hack/osversions" generates the versions for this installer and driver.
 installer: "1.31.0"
 driver: "580"
 versions:

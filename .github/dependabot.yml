@@ -1,0 +1,27 @@
+# What the daily update can't or needn't do, see README.md. The Go modules come with Gardener. Security updates for them
+# are a setting of the repo and don't depend on this file.
+version: 2
+updates:
+  # A workflow must not change workflows with its own token, so the daily update can't do this.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: daily
+    # They run in the release, and a stolen one is usually found within days.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: chore
+  # The base image of our image. It has no version, only a digest.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: daily
+    ignore:
+      # The version of Go must be the one in go.mod, so the daily update does this.
+      - dependency-name: golang
+    commit-message:
+      prefix: chore

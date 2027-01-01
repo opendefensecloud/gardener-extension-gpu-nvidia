@@ -5,6 +5,7 @@ package chart_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path"
@@ -31,6 +32,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
+	"k8s.io/apimachinery/pkg/util/version"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	vpaautoscalingv1 "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/apis/autoscaling.k8s.io/v1"
 	podsecurityadmissionapi "k8s.io/pod-security-admission/api"
@@ -50,15 +52,12 @@ type values = map[string]any
 
 var _ = Describe("The chart", func() {
 	Describe("the oldest supported gardenlet", func() {
+		oldest := gardenerVersion()
+
 		// Gardener's version skew policy: no extension may use a newer version of the extensions library than the gardenlet.
 		It("has the version of Gardener that we build against", func() {
-			goMod, err := os.ReadFile("../../go.mod")
-			Expect(err).NotTo(HaveOccurred())
-			match := regexp.MustCompile(`(?m)^\tgithub\.com/gardener/gardener (v\S+)$`).FindSubmatch(goMod)
-			Expect(match).To(HaveLen(2))
-
-			_, err = render(values{"gardener": values{"version": "v1.0.0"}})
-			Expect(err).To(MatchError(ContainSubstring("needs Gardener " + string(match[1]) + " or newer")))
+			_, err := render(values{"gardener": values{"version": "v1.0.0"}})
+			Expect(err).To(MatchError(ContainSubstring("needs Gardener v" + oldest.String() + " or newer")))
 		})
 
 		DescribeTable("accepts", func(version string) {
@@ -66,18 +65,18 @@ var _ = Describe("The chart", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(objects).NotTo(BeEmpty())
 		},
-			Entry("the oldest one", "v1.156.1"),
-			Entry("a newer patch", "v1.156.2"),
-			Entry("a development version", "v1.157.0-dev-abc123"),
+			Entry("the oldest one", "v"+oldest.String()),
+			Entry("a newer patch", fmt.Sprintf("v1.%d.%d", oldest.Minor(), oldest.Patch()+1)),
+			Entry("a development version", fmt.Sprintf("v1.%d.0-dev-abc123", oldest.Minor()+1)),
 			Entry("no version, as in helm lint", ""),
 		)
 
 		DescribeTable("rejects", func(version string) {
 			_, err := render(values{"gardener": values{"version": version}})
-			Expect(err).To(MatchError(And(ContainSubstring("needs Gardener v1.156.1 or newer"), ContainSubstring(version))))
+			Expect(err).To(MatchError(And(ContainSubstring("needs Gardener v"+oldest.String()+" or newer"), ContainSubstring(version))))
 		},
-			Entry("the last patch before", "v1.156.0"),
-			Entry("a development version from before the release", "v1.156.1-dev-abc123"),
+			Entry("a patch of the last minor version", fmt.Sprintf("v1.%d.99", oldest.Minor()-1)),
+			Entry("a development version from before the release", "v"+oldest.String()+"-dev-abc123"),
 			Entry("a version with a smaller minor that has fewer digits", "v1.99.0"),
 		)
 	})
@@ -507,4 +506,17 @@ func readExample(name string, into client.Object) {
 	data, err := os.ReadFile(path.Join("..", "..", "example", name))
 	Expect(err).NotTo(HaveOccurred())
 	Expect(yaml.UnmarshalStrict(data, into)).To(Succeed())
+}
+
+// gardenerVersion returns the version of Gardener in go.mod.
+func gardenerVersion() *version.Version {
+	goMod, err := os.ReadFile("../../go.mod")
+	if err != nil {
+		panic(err)
+	}
+	match := regexp.MustCompile(`(?m)^\tgithub\.com/gardener/gardener (v\S+)$`).FindSubmatch(goMod)
+	if match == nil {
+		panic("go.mod has no version of Gardener")
+	}
+	return version.MustParseSemantic(string(match[1]))
 }

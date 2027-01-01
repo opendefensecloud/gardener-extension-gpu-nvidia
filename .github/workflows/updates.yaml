@@ -1,0 +1,77 @@
+name: Daily update
+
+# Looks for new versions of what this repo uses and opens a pull request for each kind, see README.md. The design is in
+# docs/superpowers/specs/2027-01-01-daily-update-design.md.
+#
+# GitHub switches this off after 60 days without activity in the repo.
+on:
+  schedule:
+    - cron: "43 3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# Two runs at the same time could open the same pull request twice.
+concurrency:
+  group: daily-update
+
+jobs:
+  # Downloads the new versions and changes the files. This job can't write to the repo.
+  compute:
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [driver, gardener, go, gpu-operator, tools]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # A saved cache would hand over files from here to the job that can write, and to the release.
+          cache: false
+      - name: Look for a new version
+        env:
+          # Without it, GitHub's API answers only a few requests per hour.
+          GITHUB_TOKEN: ${{ github.token }}
+          NAME: ${{ matrix.name }}
+        run: go run ./hack/updates compute --out "$RUNNER_TEMP/update" "$NAME"
+      # Also if it failed, because the result says why.
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-${{ matrix.name }}
+          path: ${{ runner.temp }}/update
+          if-no-files-found: ignore
+
+  # Opens the pull requests. It runs only code from this repo, and takes only the files that belong to each update.
+  propose:
+    needs: compute
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: update-*
+          path: ${{ runner.temp }}/updates
+      - name: Open, change or close the pull requests and the issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: go run ./hack/updates propose --in "$RUNNER_TEMP/updates"
