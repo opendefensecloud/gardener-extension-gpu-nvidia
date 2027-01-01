@@ -451,14 +451,36 @@ replace (
 			Expect(result.Body).To(ContainSubstring("replaces `go.yaml.in/yaml/v4` with `go.yaml.in/yaml/v4 v4.0.0-rc.2`, `a.example/b v1.0.0` with `c.example/d v1.2.3`, which"))
 		})
 
-		It("still proposes a version that our code doesn't fit", func(ctx SpecContext) {
-			w.effects["go mod tidy"] = func() (string, error) {
-				return "", errors.New("module x@latest found, but does not contain package x/y")
+		Describe("if go mod tidy fails", func() {
+			const (
+				moved  = "go: finding module for package x/b\ngo: ours/pkg imports\n\tx/b: module x@latest found (v2.0.0), but does not contain package x/b\n"
+				broken = "go: ours/pkg imports\n\tx/z tested by\n\tx/z.test imports\n\tx/c: x@v2.0.0: reading https://proxy/x/@v/v2.0.0.mod: 502 Bad Gateway\n"
+			)
+			// failing makes the command fail. With -e, it usually succeeds.
+			failing := func(output, forcedOutput string, forcedErr error) {
+				w.effects["go mod tidy"] = func() (string, error) { return output, errors.New("go mod tidy: exit status 1") }
+				w.effects["go mod tidy -e"] = func() (string, error) { return forcedOutput, forcedErr }
 			}
-			result, files := w.compute(ctx, "gardener")
-			Expect(w.commands).To(Equal([]string{get, "go mod tidy", "go mod tidy -e"}))
-			Expect(result.Body).To(And(ContainSubstring("Our code doesn't fit this version yet"), ContainSubstring("~~~~\nmodule x@latest found")))
-			Expect(files).To(HaveLen(3))
+
+			It("still proposes a version that has moved a package that we import", func(ctx SpecContext) {
+				output := moved + strings.ReplaceAll(moved, "x/b", "x/a") + strings.ReplaceAll(moved, "ours/pkg", "ours/other")
+				failing(output, output, nil)
+				result, files := w.compute(ctx, "gardener")
+				Expect(w.commands).To(Equal([]string{get, "go mod tidy", "go mod tidy -e"}))
+				Expect(result.Body).To(And(ContainSubstring("Our code doesn't fit this version yet"), ContainSubstring(
+					"~~~~\nx/a: module x@latest found (v2.0.0), but does not contain package x/a\nx/b: module x@latest found (v2.0.0), but does not contain package x/b\n~~~~")))
+				Expect(files).To(HaveLen(3))
+			})
+
+			DescribeTable("fails for any other reason, because modules could be missing", func(ctx SpecContext, output, forcedOutput string, forcedErr error) {
+				failing(output, forcedOutput, forcedErr)
+				Expect(compute(ctx, w.checkout, "gardener", "", GinkgoWriter)).To(MatchError(ContainSubstring("go mod tidy: exit status 1")))
+			},
+				Entry("such as a download", broken, broken, nil),
+				Entry("such as a download that works the next time", broken, "", nil),
+				Entry("such as a download, even if a package has moved as well", moved+broken, moved+broken, nil),
+				Entry("if not even -e helps", moved, moved, errors.New("exit status 1")),
+			)
 		})
 
 		DescribeTable("takes a newer Go with the newest patch that has an image", func(ctx SpecContext, images []int, patch int) {
@@ -549,6 +571,12 @@ replace (
 			Expect(files).To(BeEmpty())
 		})
 
+		It("has a readable title for a name with several words", func(ctx SpecContext) {
+			w.bodies["/raw/kubernetes-sigs/controller-tools/HEAD/envtest-releases.yaml"] = fmt.Sprintf("releases: {v1.%d.99: {}}", minor)
+			result, _ := w.compute(ctx, "tools")
+			Expect(result.Title).To(Equal(fmt.Sprintf("chore: update Kubernetes in the integration tests to 1.%d.99", minor)))
+		})
+
 		It("takes one and names it", func(ctx SpecContext) {
 			current := tool("HELM_VERSION")
 			w.bodies["/api/repos/helm/helm/releases"] = releasesJSON(
@@ -558,7 +586,7 @@ replace (
 
 			result, files := w.compute(ctx, "tools")
 			Expect(result.Versions).To(Equal("Helm " + bump(current, 1)))
-			Expect(result.Title).To(Equal("chore: update Helm " + bump(current, 1)))
+			Expect(result.Title).To(Equal("chore: update Helm to " + bump(current, 1)))
 			Expect(files).To(Equal(map[string]string{
 				toolsFile: strings.Replace(before, "HELM_VERSION="+current, "HELM_VERSION="+bump(current, 1), 1),
 			}))

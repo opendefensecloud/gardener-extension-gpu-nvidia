@@ -199,7 +199,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Before the artifact, which could contain this file, too. Its job has no rights, and this one must not depend on it.
+      # Before the artifact, which is unpacked into the same directory and could contain this file, too.
       - name: Read the version of Helm
         run: grep '^HELM_VERSION=' hack/tools.env >> "$GITHUB_ENV"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
