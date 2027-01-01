@@ -54,7 +54,8 @@ func findTools(ctx context.Context, c checkout) (update, error) {
 
 	title := fmt.Sprintf("chore: update %d tools", len(t.names))
 	if len(t.names) == 1 {
-		title = "chore: update " + t.names[0]
+		space := strings.LastIndex(t.names[0], " ") // The name of a tool can have more.
+		title = "chore: update " + t.names[0][:space] + " to" + t.names[0][space:]
 	}
 	return update{
 		Versions: strings.Join(t.names, ", "),
