@@ -145,7 +145,7 @@ var _ = Describe("Objects", func() {
 			HaveKeyWithValue("enabled", true),
 			HaveKeyWithValue("usePrecompiled", true),
 			HaveKeyWithValue("version", "580"),
-			HaveKeyWithValue("repository", "ghcr.io/gardenlinux/gardenlinux-nvidia-installer/1.30.0"),
+			HaveKeyWithValue("repository", "ghcr.io/gardenlinux/gardenlinux-nvidia-installer/1.31.0"),
 			HaveKeyWithValue("image", "driver"),
 			HaveKeyWithValue("imagePullPolicy", "IfNotPresent"),
 		))

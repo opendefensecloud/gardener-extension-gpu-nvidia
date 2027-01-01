@@ -7458,7 +7458,7 @@ spec:
       useHostMofed: false
     repoConfig:
       configMapName: ""
-    repository: ghcr.io/gardenlinux/gardenlinux-nvidia-installer/1.30.0
+    repository: ghcr.io/gardenlinux/gardenlinux-nvidia-installer/1.31.0
     startupProbe:
       failureThreshold: 120
       initialDelaySeconds: 60
