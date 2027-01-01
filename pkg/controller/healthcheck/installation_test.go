@@ -112,7 +112,8 @@ var _ = Describe("Installation check", func() {
 			shoot.installed = false
 			shoot.workers = []gardencorev1beta1.Worker{unlistedPool, unsupportedPool}
 			shoot.others = []client.Object{foreignPolicy, foreignNFD, foreignNamespace}
-			detail := expectBroken(ctx, "ClusterPolicy theirs, Deployment tenant/nfd-master, Namespace gpu-operator")
+			detail := expectBroken(ctx, "ClusterPolicy theirs, Deployment tenant/nfd-master, Namespace gpu-operator. "+
+				"Remove them, or set disabled: true for the extension gpu-nvidia in the Shoot to keep them.")
 			for _, other := range []string{"gpu-pool", "ubuntu-pool", unlistedVersion, notInstalledYet, mixedSystems, "cluster-policy"} {
 				Expect(detail).NotTo(ContainSubstring(other))
 			}
@@ -122,7 +123,8 @@ var _ = Describe("Installation check", func() {
 			shoot.installed = false
 			shoot.workers = []gardencorev1beta1.Worker{unsupportedPool}
 			shoot.others = []client.Object{foreignPolicy}
-			detail := expectBroken(ctx, "ClusterPolicy theirs", "can't serve its GPU worker pools", "Garden Linux on amd64", "Remove the extension gpu-nvidia from the Shoot")
+			detail := expectBroken(ctx, "ClusterPolicy theirs", "can't serve its GPU worker pools", "Garden Linux on amd64",
+				"Set disabled: true for the extension gpu-nvidia in the Shoot.")
 			Expect(detail).NotTo(ContainSubstring("ubuntu"))
 
 			By("not advising to remove GPUs that work, because nothing would be installed then")

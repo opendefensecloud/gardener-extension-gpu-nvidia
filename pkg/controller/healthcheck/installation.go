@@ -107,12 +107,12 @@ func (c *installationCheck) Check(ctx context.Context, request types.NamespacedN
 	if len(others) > 0 && !installed {
 		c.tracker.forget(request.Namespace)
 		detail := fmt.Sprintf("The GPU Operator isn't installed, because the shoot has objects of another GPU Operator or of Node Feature Discovery: %s. "+
-			"Remove them, or remove the extension %s from the Shoot to keep them.", enumerate(others), constants.ExtensionType)
+			"Remove them, or set disabled: true for the extension %s in the Shoot to keep them.", enumerate(others), constants.ExtensionType)
 		if len(pools.Supported) == 0 {
 			// Nothing would be installed without the others, so don't tell anybody to remove them.
 			detail = fmt.Sprintf("The shoot has objects of another GPU Operator or of Node Feature Discovery: %s. "+
 				"This extension can't serve its GPU worker pools, because they need Garden Linux on amd64. "+
-				"Remove the extension %s from the Shoot.", enumerate(others), constants.ExtensionType)
+				"Set disabled: true for the extension %s in the Shoot.", enumerate(others), constants.ExtensionType)
 		}
 		return &healthcheck.SingleCheckResult{Status: gardencorev1beta1.ConditionFalse, Detail: detail}, nil
 	}

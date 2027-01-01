@@ -18,6 +18,7 @@ import (
 	operatorv1alpha1 "github.com/gardener/gardener/pkg/apis/operator/v1alpha1"
 	"github.com/gardener/gardener/pkg/client/kubernetes"
 	"github.com/gardener/gardener/pkg/extensions"
+	healthutils "github.com/gardener/gardener/pkg/resourcemanager/controller/health/utils"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/cobra"
@@ -90,6 +91,18 @@ var _ = Describe("The chart", func() {
 
 			container = containerOf(mustRender(values{"image": values{"repository": "registry.example.com/gpu", "tag": "v1"}}))
 			Expect(container.Image).To(Equal("registry.example.com/gpu:v1"))
+		})
+
+		It("is left out of Gardener's health check, so that an outage doesn't block all shoots of the seed", func() {
+			// This one has no status, so none of its pods is ready.
+			deployment := find[*appsv1.Deployment](mustRender(nil))
+			_, err := healthutils.CheckHealth(deployment)
+			Expect(err).NotTo(HaveOccurred())
+
+			// Without this, the test wouldn't show that it is the annotation that makes the difference.
+			delete(deployment.Annotations, "resources.gardener.cloud/skip-health-check")
+			_, err = healthutils.CheckHealth(deployment)
+			Expect(err).To(HaveOccurred())
 		})
 
 		It("has no more rights than it needs", func() {
@@ -365,7 +378,7 @@ var _ = Describe("The examples", func() {
 		Expect(extension.APIVersion).To(Equal("operator.gardener.cloud/v1alpha1"))
 		Expect(extension.Kind).To(Equal("Extension"))
 
-		Expect(extension.Spec.Deployment.ExtensionDeployment.Helm.OCIRepository.GetURL()).To(Equal("ghcr.io/opendefensecloud/charts/gardener-extension-gpu-nvidia:v0.1.0"))
+		Expect(extension.Spec.Deployment.ExtensionDeployment.Helm.OCIRepository.GetURL()).To(Equal("ghcr.io/opendefensecloud/charts/gardener-extension-gpu-nvidia:v0.2.0"))
 		Expect(extension.Spec.Resources).To(ConsistOf(gardencorev1beta1.ControllerResource{Kind: "Extension", Type: constants.ExtensionType}))
 	})
 

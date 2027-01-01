@@ -130,6 +130,7 @@ var _ = Describe("notes", func() {
 		Expect(notes).To(ContainSubstring(chart + ":v0.1.0@" + digest("4")))
 		Expect(notes).To(ContainSubstring("extension.yaml"))
 		Expect(notes).To(ContainSubstring("| Gardener, built and tested with | v1.200.3 |"))
+		Expect(notes).To(ContainSubstring("| Oldest supported gardenlet | v1.200.3 |"))
 		Expect(notes).To(ContainSubstring("| NVIDIA GPU Operator | v1.2.3 |"))
 		Expect(notes).To(ContainSubstring("| NVIDIA driver branch | " + osversions.Driver() + " |"))
 		Expect(notes).To(ContainSubstring("| Garden Linux NVIDIA installer | " + osversions.Installer() + " |"))
@@ -139,8 +140,7 @@ var _ = Describe("notes", func() {
 	It("is honest about what wasn't tested or scanned", func() {
 		notes, err := execute(repo(""), args...)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(notes).To(ContainSubstring("hasn't run on a node with a real GPU yet"))
-		Expect(notes).To(ContainSubstring("hasn't run in a Gardener landscape either"))
+		Expect(notes).To(ContainSubstring("The tests of this release ran without a GPU and without a gardenlet"))
 		Expect(notes).To(ContainSubstring("only covers the image of this extension, not NVIDIA's images"))
 	})
 
