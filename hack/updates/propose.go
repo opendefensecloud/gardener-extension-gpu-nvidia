@@ -26,7 +26,9 @@ import (
 
 const (
 	// bot is the user that GitHub shows for the token of a workflow.
-	bot        = "github-actions[bot]"
+	bot = "github-actions[bot]"
+	// webFlow is the committer of everything that GitHub signs.
+	webFlow    = "web-flow"
 	issueTitle = "Daily update: a person must decide"
 )
 
@@ -141,15 +143,16 @@ func readFiles(dir string, kind kind) (map[string][]byte, error) {
 	return files, err
 }
 
-// marker is hidden at the end of each pull request. It says what it proposes, and which files it has changed and how.
+// marker is hidden at the end of each pull request and issue. It says what it proposes, and has a hash of the content and
+// the commit of the branch. So if only the branch or only the text could be changed, the next run notices.
 type marker struct {
-	versions, files string
+	versions, content, commit string
 }
 
-var markerFormat = regexp.MustCompile(`\s*<!-- daily-update: ([^|]*) \| (\S*) -->`)
+var markerFormat = regexp.MustCompile(`\s*<!-- daily-update: ([^|]*) \| (\S*) \| (\S*) -->`)
 
 func (m marker) String() string {
-	return fmt.Sprintf("\n\n<!-- daily-update: %s | %s -->", m.versions, m.files)
+	return fmt.Sprintf("\n\n<!-- daily-update: %s | %s | %s -->", m.versions, m.content, m.commit)
 }
 
 // markerOf returns the last marker, because only that one is surely ours.
@@ -159,7 +162,7 @@ func markerOf(body string) marker {
 		return marker{}
 	}
 	last := matches[len(matches)-1]
-	return marker{last[1], last[2]}
+	return marker{last[1], last[2], last[3]}
 }
 
 // hashOf returns a hash of the changed files. A deleted file has no content.
@@ -205,7 +208,9 @@ func (p proposer) propose(ctx context.Context, branch string, result update, fil
 		}
 	}
 
-	next := marker{versions: result.Versions, files: hashOf(files)}
+	content := maps.Clone(files)
+	content[""] = []byte(result.Title + "\n" + result.Body)
+	next := marker{versions: result.Versions, content: hashOf(content), commit: head}
 	if open >= 0 {
 		if !ours {
 			p.log("%s: somebody else has pushed to it, so it stays as it is", branch)
@@ -229,13 +234,13 @@ func (p proposer) propose(ctx context.Context, branch string, result update, fil
 		}
 	}
 
-	// First the branch, then the text with the marker. If the second request fails, the marker doesn't fit, and the next
-	// run does both again.
-	commit, err := p.commitFiles(ctx, result.Title, files)
+	// First the branch, then the text with the marker. If the second request fails, the marker names another commit, and the
+	// next run does both again.
+	next.commit, err = p.commitFiles(ctx, result.Title, files)
 	if err != nil {
 		return "", err
 	}
-	if err := p.setHead(ctx, branch, head, commit); err != nil {
+	if err := p.setHead(ctx, branch, head, next.commit); err != nil {
 		return "", err
 	}
 	text := map[string]any{"title": result.Title, "body": result.Body + footer(p.runURL) + next.String()}
@@ -250,23 +255,27 @@ func (p proposer) propose(ctx context.Context, branch string, result update, fil
 
 // isOurs tells whether the commit of a branch may be replaced. This is so if this command has made it, if it is merged, or
 // if there is no branch.
+//
+// The name of the bot as the author isn't enough, because "git commit --amend" keeps it. GitHub checks the signature for the
+// committer, and only GitHub itself can sign as webFlow. On its website, a person is the author.
 func (p proposer) isOurs(ctx context.Context, head string, all []pullRequest) (bool, error) {
 	if head == "" || slices.ContainsFunc(all, func(pr pullRequest) bool { return pr.MergedAt != nil && pr.Head.SHA == head }) {
 		return true, nil
 	}
+	type user struct {
+		Login string `json:"login"`
+	}
 	var commit struct {
-		Author struct {
-			Login string `json:"login"`
-		} `json:"author"`
-		Commit struct {
+		Author    user `json:"author"`
+		Committer user `json:"committer"`
+		Commit    struct {
 			Verification struct {
 				Verified bool `json:"verified"`
 			} `json:"verification"`
 		} `json:"commit"`
 	}
-	// Anybody can write the name of the bot into a commit. But GitHub signs only what the bot has really made.
 	err := p.call(ctx, http.MethodGet, "/commits/"+head, nil, &commit)
-	return commit.Author.Login == bot && commit.Commit.Verification.Verified, err
+	return commit.Author.Login == bot && commit.Committer.Login == webFlow && commit.Commit.Verification.Verified, err
 }
 
 func footer(runURL string) string {
@@ -373,7 +382,7 @@ func (p proposer) report(ctx context.Context, decisions []string) error {
 	}
 
 	text := strings.Join(decisions, "\n\n")
-	next := marker{versions: "issue", files: hashOf(map[string][]byte{"": []byte(text)})}
+	next := marker{versions: "issue", content: hashOf(map[string][]byte{"": []byte(text)})}
 	known := func(issue pullRequest) bool { return markerOf(issue.Body) == next }
 	turnedDown := slices.ContainsFunc(all, func(issue pullRequest) bool { return issue.State != "open" && known(issue) })
 	content := map[string]any{"body": fmt.Sprintf("The [daily update](%s) can't go on alone here:\n\n%s\n\nThis issue closes itself when nothing is left. If you close it, it stays closed until something changes.%s",
@@ -393,17 +402,22 @@ func (p proposer) report(ctx context.Context, decisions []string) error {
 	}
 
 	p.log("changing issue #%d", all[open].Number)
-	if err := p.call(ctx, http.MethodPatch, fmt.Sprintf("/issues/%d", all[open].Number), content, nil); err != nil {
-		return err
+	issue := fmt.Sprintf("/issues/%d", all[open].Number)
+	// GitHub notifies nobody about a changed text, only about a comment. The comment comes first, because with the new
+	// marker, the next run wouldn't write it any more. GitHub's website and the answers of servers have other line breaks.
+	before := unixLines(all[open].Body)
+	added := slices.DeleteFunc(slices.Clone(decisions), func(decision string) bool { return strings.Contains(before, unixLines(decision)) })
+	if len(added) > 0 {
+		comment := map[string]any{"body": "This is new:\n\n" + strings.Join(added, "\n\n")}
+		if err := p.call(ctx, http.MethodPost, issue+"/comments", comment, nil); err != nil {
+			return err
+		}
 	}
-	// GitHub notifies nobody about a changed text, only about a comment.
-	before := strings.ReplaceAll(all[open].Body, "\r\n", "\n")
-	added := slices.DeleteFunc(slices.Clone(decisions), func(decision string) bool { return strings.Contains(before, decision) })
-	if len(added) == 0 {
-		return nil
-	}
-	comment := map[string]any{"body": "This is new:\n\n" + strings.Join(added, "\n\n")}
-	return p.call(ctx, http.MethodPost, fmt.Sprintf("/issues/%d/comments", all[open].Number), comment, nil)
+	return p.call(ctx, http.MethodPatch, issue, content, nil)
+}
+
+func unixLines(text string) string {
+	return strings.ReplaceAll(text, "\r\n", "\n")
 }
 
 // closeIssue closes our issue. Without the marker, it doesn't count as closed by a person.

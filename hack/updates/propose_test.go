@@ -32,10 +32,10 @@ const (
 
 type fakeCommit struct {
 	message string
-	// author is the login of the author, and verified says whether GitHub trusts the signature.
-	author   string
-	verified bool
-	parents  []string
+	// author and committer are logins, and verified says whether GitHub trusts the signature of the committer.
+	author, committer string
+	verified          bool
+	parents           []string
 	// files are the changes against the first parent. nil means that the file is deleted.
 	files map[string]*string
 }
@@ -152,8 +152,9 @@ func (g *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		commit, found := g.commits[strings.TrimPrefix(path, "/commits/")]
 		Expect(found).To(BeTrue())
 		answer(map[string]any{
-			"author": map[string]any{"login": commit.author},
-			"commit": map[string]any{"verification": map[string]any{"verified": commit.verified}},
+			"author":    map[string]any{"login": commit.author},
+			"committer": map[string]any{"login": commit.committer},
+			"commit":    map[string]any{"verification": map[string]any{"verified": commit.verified}},
 		})
 	case request == "GET /git/commits/"+baseCommit:
 		answer(map[string]any{"tree": map[string]any{"sha": "base-tree"}})
@@ -183,7 +184,7 @@ func (g *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		// GitHub only signs commits without these.
 		Expect(body).NotTo(Or(HaveKey("author"), HaveKey("committer")))
 		sha := "commit-" + strconv.Itoa(len(g.commits))
-		g.commits[sha] = fakeCommit{message: body["message"].(string), author: bot, verified: true, parents: []string{body["parents"].([]any)[0].(string)}, files: g.trees[body["tree"].(string)]}
+		g.commits[sha] = fakeCommit{message: body["message"].(string), author: bot, committer: "web-flow", verified: true, parents: []string{body["parents"].([]any)[0].(string)}, files: g.trees[body["tree"].(string)]}
 		answer(map[string]any{"sha": sha})
 	default:
 		Fail("unexpected request " + request)
@@ -354,6 +355,25 @@ var _ = Describe("propose", func() {
 			Expect(*github.commits[github.branches[branch]].files["go.mod"]).To(HaveSuffix("more"))
 		})
 
+		It("builds it again if only the text has changed, for example without a warning", func(ctx SpecContext) {
+			put("go", update{Versions: "Go 9.9.9", Title: title, Body: "Another text\n"}, map[string]string{"go.mod": "go 9.9.9", "Dockerfile": "FROM golang:9.9.9"})
+			propose(ctx)
+			Expect(github.items[0]["body"]).To(HavePrefix("Another text\n"))
+			Expect(propose(ctx)).To(BeEmpty())
+		})
+
+		It("goes back to the older version if the newer one disappears before the text has changed", func(ctx SpecContext) {
+			putGo("9.9.10")
+			github.fail = "PATCH /pulls/1"
+			Expect(p.proposeAll(ctx, dir)).NotTo(Succeed())
+			github.fail = ""
+			putGo("9.9.9")
+			propose(ctx)
+			Expect(github.items[0]["title"]).To(Equal(title))
+			Expect(*github.commits[github.branches[branch]].files["go.mod"]).To(Equal("go 9.9.9"))
+			Expect(propose(ctx)).To(BeEmpty())
+		})
+
 		DescribeTable("recovers in the next run if it can't replace it", func(ctx SpecContext, request string) {
 			putGo("9.9.10")
 			github.fail = request
@@ -374,8 +394,10 @@ var _ = Describe("propose", func() {
 			put("go", update{}, nil)
 			Expect(propose(ctx)).To(BeEmpty())
 		},
-			Entry("as themselves", fakeCommit{author: person, verified: true}),
-			Entry("with the name of the bot, for example after --amend", fakeCommit{author: bot}),
+			Entry("as themselves", fakeCommit{author: person, committer: person, verified: true}),
+			Entry("on GitHub's website", fakeCommit{author: person, committer: "web-flow", verified: true}),
+			Entry("after git commit --amend, which keeps the bot as author", fakeCommit{author: bot, committer: person, verified: true}),
+			Entry("with the names of the bot and GitHub", fakeCommit{author: bot, committer: "web-flow"}),
 		)
 
 		It("leaves it open while a newer version can't be used", func(ctx SpecContext) {
@@ -447,7 +469,7 @@ var _ = Describe("propose", func() {
 
 	It("ignores pull requests of other users, even with our marker", func(ctx SpecContext) {
 		push(fakeCommit{author: person, verified: true})
-		github.add(person, map[string]any{"head": branch, "base": "main", "body": marker{"Go 9.9.9", "x"}.String()})
+		github.add(person, map[string]any{"head": branch, "base": "main", "body": marker{versions: "Go 9.9.9"}.String()})
 		put("go", update{}, nil)
 		Expect(propose(ctx)).To(BeEmpty())
 
@@ -516,7 +538,7 @@ var _ = Describe("propose", func() {
 			Expect(failing(ctx)).To(Equal([]string{"POST /issues"}))
 			Expect(failing(ctx)).To(BeEmpty())
 			broken("two")
-			Expect(failing(ctx)).To(Equal([]string{"PATCH /issues/1", "POST /issues/1/comments"}))
+			Expect(failing(ctx)).To(Equal([]string{"POST /issues/1/comments", "PATCH /issues/1"}))
 			Expect(github.items[0]["body"]).To(ContainSubstring("two"))
 			Expect(github.comments[1]).To(ConsistOf(And(ContainSubstring("This is new"), ContainSubstring("two"))))
 
@@ -551,6 +573,29 @@ var _ = Describe("propose", func() {
 			Expect(propose(ctx)).To(BeEmpty())
 		})
 
+		It("writes the comment in the next run if that failed", func(ctx SpecContext) {
+			broken("one")
+			failing(ctx)
+			broken("two")
+			github.fail = "POST /issues/1/comments"
+			failing(ctx)
+			Expect(github.comments[1]).To(BeEmpty())
+			github.fail = ""
+			failing(ctx)
+			Expect(github.comments[1]).To(ConsistOf(ContainSubstring("two")))
+			Expect(failing(ctx)).To(BeEmpty())
+		})
+
+		It("doesn't announce an old entry again because of its line breaks", func(ctx SpecContext) {
+			broken("answered 502: bad\r\ngateway")
+			failing(ctx)
+			// This is what remains after somebody has changed the text on the website.
+			github.items[0]["body"] = strings.ReplaceAll(unixLines(github.items[0]["body"].(string)), "\n", "\r\n")
+			put("driver", update{Notes: []string{"Decide."}}, nil)
+			failing(ctx)
+			Expect(github.comments[1]).To(ConsistOf(And(ContainSubstring("Decide."), Not(ContainSubstring("gateway")))))
+		})
+
 		It("writes no comment if something is only gone", func(ctx SpecContext) {
 			broken("one")
 			put("driver", update{Notes: []string{"Decide."}}, nil)
@@ -571,14 +616,19 @@ var _ = Describe("propose", func() {
 
 var _ = Describe("marker", func() {
 	It("survives the way through a pull request", func() {
-		m := marker{"Helm v4.0.0, kind v1.0.0", hashOf(nil)}
+		m := marker{"Helm v4.0.0, kind v1.0.0", hashOf(nil), "0123abc"}
 		Expect(markerOf("Text\n" + footer("https://run") + m.String())).To(Equal(m))
 		// GitHub can change the line breaks.
 		Expect(markerOf(strings.ReplaceAll("Text"+m.String(), "\n", "\r\n"))).To(Equal(m))
 	})
 
+	It("needs no commit, because an issue has none", func() {
+		m := marker{versions: "issue", content: "x"}
+		Expect(markerOf("Text" + m.String())).To(Equal(m))
+	})
+
 	It("is the last one, because upstream can write one into the text", func() {
-		Expect(markerOf(marker{"fake", "x"}.String() + "\nText" + marker{"real", "y"}.String())).To(Equal(marker{"real", "y"}))
+		Expect(markerOf(marker{"fake", "x", "1"}.String() + "\nText" + marker{"real", "y", "2"}.String())).To(Equal(marker{"real", "y", "2"}))
 	})
 
 	It("tells an empty file from a deleted one", func() {
