@@ -21,7 +21,7 @@ The header of each file says what was changed.
 |---|---|---|
 | `cmd/gardener-extension-gpu-nvidia/main.go`, `app/app.go` and `app/options.go` below it, and `deployment.yaml`, `poddisruptionbudget.yaml`, `service.yaml` and `vpa.yaml` in `charts/gardener-extension-gpu-nvidia/templates` | [gardener-extension-registry-cache](https://github.com/gardener/gardener-extension-registry-cache) | Contributors to the Gardener project |
 | `charts/gardener-extension-gpu-nvidia/templates/rbac.yaml` and `example/extension.yaml` | [gardener-extension-shoot-agent-sandbox](https://github.com/gardener/gardener-extension-shoot-agent-sandbox) | Contributors to the Gardener project |
-| The rule for Node Feature Discovery in `pkg/gpuoperator/values.go` | `helm/gpu-operator-values.yaml` in [gardenlinux-nvidia-installer](https://github.com/gardenlinux/gardenlinux-nvidia-installer) 1.30.0 | 2020-2026 SAP SE or an SAP affiliate company and Gardenlinux contributors |
+| The rule for Node Feature Discovery in `pkg/gpuoperator/values.go` | `helm/gpu-operator-values.yaml` in [gardenlinux-nvidia-installer](https://github.com/gardenlinux/gardenlinux-nvidia-installer) 1.31.0 | 2020-2026 SAP SE or an SAP affiliate company and Gardenlinux contributors |
 | `test/e2e/mockgpu/values.yaml`, only used in tests | `docs/guides/with-gpu-operator/gpu-operator-values.yaml` in [k8s-test-infra](https://github.com/NVIDIA/k8s-test-infra) v0.10.0 | NVIDIA CORPORATION |
 
 ## Not included

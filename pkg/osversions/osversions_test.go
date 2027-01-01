@@ -17,23 +17,23 @@ var versionsYAML []byte
 
 var _ = Describe("the embedded list", func() {
 	It("pins the installer and the driver", func() {
-		Expect(osversions.Installer()).To(Equal("1.30.0"))
+		Expect(osversions.Installer()).To(Equal("1.31.0"))
 		Expect(osversions.Driver()).To(Equal("580"))
 	})
 
 	It("knows which versions have a driver image", func() {
-		Expect(osversions.Listed("2150.15.0")).To(BeTrue())
+		Expect(osversions.Listed("2150.19.0")).To(BeTrue())
 		Expect(osversions.Listed("2150.99.0")).To(BeFalse())
 		Expect(osversions.Listed("")).To(BeFalse())
 	})
 
 	It("starts with the newest version", func() {
-		Expect(osversions.Supported()[0]).To(Equal("2150.15.0"))
+		Expect(osversions.Supported()[0]).To(Equal("2150.19.0"))
 	})
 
 	It("can't be changed through the result of Supported", func() {
 		osversions.Supported()[0] = "changed"
-		Expect(osversions.Supported()[0]).To(Equal("2150.15.0"))
+		Expect(osversions.Supported()[0]).To(Equal("2150.19.0"))
 	})
 
 	It("has a kernel and a digest for every version", func() {
