@@ -4,12 +4,12 @@ This project is licensed under [Apache-2.0](LICENSE). It contains parts of other
 
 ## Embedded charts
 
-`pkg/gpuoperator/gpu-operator-v26.7.2.tgz` is the unchanged chart from NVIDIA's Helm repository `https://helm.ngc.nvidia.com/nvidia`. The binary of this extension contains it. It has a second chart inside:
+`pkg/gpuoperator/gpu-operator-v26.7.3.tgz` is the unchanged chart from NVIDIA's Helm repository `https://helm.ngc.nvidia.com/nvidia`. The binary of this extension contains it. It has a second chart inside:
 
 | Chart | Version | Copyright | Licence |
 |---|---|---|---|
-| [NVIDIA GPU Operator](https://github.com/NVIDIA/gpu-operator) | v26.7.2 | NVIDIA CORPORATION | [Apache-2.0](https://github.com/NVIDIA/gpu-operator/blob/v26.7.2/LICENSE) |
-| [Node Feature Discovery](https://github.com/kubernetes-sigs/node-feature-discovery) | 0.19.0 | The Kubernetes Authors | [Apache-2.0](https://github.com/kubernetes-sigs/node-feature-discovery/blob/v0.19.0/LICENSE) |
+| [NVIDIA GPU Operator](https://github.com/NVIDIA/gpu-operator) | v26.7.3 | NVIDIA CORPORATION | [Apache-2.0](https://github.com/NVIDIA/gpu-operator/blob/v26.7.3/LICENSE) |
+| [Node Feature Discovery](https://github.com/kubernetes-sigs/node-feature-discovery) | 0.20.1 | The Kubernetes Authors | [Apache-2.0](https://github.com/kubernetes-sigs/node-feature-discovery/blob/v0.20.1/LICENSE) |
 
 `pkg/gpuoperator/testdata/golden.yaml` is generated from these charts.
 

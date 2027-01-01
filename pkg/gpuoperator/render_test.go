@@ -27,7 +27,7 @@ import (
 
 // archiveSHA256 is the digest that https://helm.ngc.nvidia.com/nvidia/index.yaml lists for the chart. Take it from there
 // after an update, not from the file.
-const archiveSHA256 = "a94a88628a90fac1df8d47469baf14dd352126553f30fd1ecd8e182516ae1bf6"
+const archiveSHA256 = "506898724dc23aa55bbc9cbe6f3e28d413c20867e76715e726b6fff6ef13d4c7"
 
 var update = flag.Bool("update", false, "rewrite testdata/golden.yaml")
 
