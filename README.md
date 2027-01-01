@@ -11,7 +11,7 @@ To do that, it installs NVIDIA's [GPU Operator](https://github.com/NVIDIA/gpu-op
 
 | What | Requirement |
 |---|---|
-| Gardener | gardenlet v1.156.1 or newer. This is the version that the extension is built and tested with, and Gardener's [version skew policy](https://github.com/gardener/gardener/blob/v1.156.1/docs/deployment/version_skew_policy.md#supported-gardener-extension-versions) asks for a gardenlet that is at least as new. The chart refuses to install on older ones. Only v0.1.0 of the extension still accepts gardenlet v1.147.0 or newer. |
+| Gardener | gardenlet v1.156.1 or newer. This is the version that the extension is built and tested with, and Gardener's [version skew policy](https://github.com/gardener/gardener/blob/v1.156.1/docs/deployment/version_skew_policy.md#supported-gardener-extension-versions) asks for a gardenlet that is at least as new. The chart refuses to install on older ones. Older releases of the extension accept older gardenlets, see their README. |
 | Garden | Managed by [gardener-operator](https://github.com/gardener/gardener/blob/v1.156.1/docs/concepts/operator.md), because the registration uses its `Extension` resource. |
 | Kubernetes version of the shoot | 1.35 to 1.37 |
 | GPU nodes | Garden Linux on amd64, in one of the [versions with a driver image](pkg/osversions/versions.yaml) |
@@ -91,7 +91,7 @@ If the extension reports `False`, Gardener puts `Extension extension (<namespace
 
 **`SystemComponentsHealthy`** says whether the GPU Operator is installed and can serve all GPU worker pools. Examples:
 
-> This version of the extension knows no driver for the Garden Linux version of these worker pools: gpu (2150.16.0). It knows drivers for 2150.19.0, 2150.18.0, …
+> This version of the extension knows no driver for the Garden Linux version of these worker pools: gpu (2150.16.0). It knows drivers for 2150.19.0, …
 
 > GPU nodes need Garden Linux on amd64, so these worker pools can't use their GPUs: gpu (ubuntu on amd64).
 
@@ -126,7 +126,7 @@ The status doesn't show everything. It misses:
 ### In operation
 
 - **Gardener's health checks leave out the pods of the extension, so set up your own alert** on every seed. The expression `kube_deployment_status_replicas_unavailable{deployment="gardener-extension-gpu-nvidia"} > 0` finds an outage if it holds for 15 minutes and Prometheus has the metrics of kube-state-metrics. It also finds an update whose new pods don't start, while the old ones keep running. Without the alert, an outage only shows after 5 minutes in the shoots that use the extension, as conditions with the status `Unknown`. This is the price for limiting an outage to the shoots that use the extension. Up to v0.1.0, Gardener's health check covered these pods. If they weren't healthy, neither was the seed, and then gardenlet doesn't reconcile or delete any shoot on it, not even those without GPUs.
-- **The namespace `gpu-operator` belongs to the extension.** When the last GPU worker pool goes, the operator and this namespace are deleted, with everything that somebody else put there. The 8 CRDs stay on purpose, and labels of NFD may stay on nodes.
+- **The namespace `gpu-operator` belongs to the extension.** When the last GPU worker pool goes, the operator and this namespace are deleted, with everything that somebody else put there. Its CRDs stay on purpose, and labels of NFD may stay on nodes.
 - **If the first installation never succeeded,** for example because an admission policy refuses it, removing the extension leaves behind what was already created. Delete the namespace `gpu-operator` and the objects whose annotation `resources.gardener.cloud/origin` ends in `/extension-gpu-nvidia` by hand.
 - **An update of the operator restarts the toolkit and the device plugin** on all GPU nodes when the shoot is reconciled next. The driver itself stays until a node is replaced, so a fix in the driver needs new nodes.
 - **Deleting a driver pod by hand** evicts the GPU workloads on its node.
@@ -174,55 +174,40 @@ make chart
 
 The integration tests start a Kubernetes API server, and the tests on [kind](https://kind.sigs.k8s.io) start a whole cluster. Both only run in GitHub Actions, for every pull request, and refuse to start elsewhere.
 
-### Update the GPU Operator
+### Take new versions
 
-1. Replace the archive of the chart in `pkg/gpuoperator`. This is an example for v26.7.4:
+Every night, the workflow [Daily update](.github/workflows/updates.yaml) looks for new versions. It opens a pull request for each kind, and says in it what to check before the merge. It waits until a version is two days old, except for Go, kubectl and the test API server, because their sources name no date.
 
-   ```sh
-   version=v26.7.4
-   git rm pkg/gpuoperator/gpu-operator-*.tgz
-   curl --fail --location --output "pkg/gpuoperator/gpu-operator-$version.tgz" "https://helm.ngc.nvidia.com/nvidia/charts/gpu-operator-$version.tgz"
-   ```
+| Branch | What is new |
+|---|---|
+| `bot/driver` | Driver images and the Garden Linux versions that have one, from a new [installer](https://github.com/gardenlinux/gardenlinux-nvidia-installer/releases) |
+| `bot/gpu-operator` | NVIDIA's chart |
+| `bot/gardener` | Gardener's library with all Go modules. **It raises the oldest supported gardenlet.** |
+| `bot/go` | The patch version of Go |
+| `bot/tools` | The tools in [hack/tools.env](hack/tools.env) |
 
-2. Put the new file name into the line `//go:embed` in `pkg/gpuoperator/render.go`.
-3. Put the digest that NVIDIA publishes into `archiveSHA256` in `pkg/gpuoperator/render_test.go`. Don't compute it from the file. This prints it with [yq](https://github.com/mikefarah/yq):
+[Dependabot](.github/dependabot.yml) does the same for GitHub Actions and the base image of our image.
 
-   ```sh
-   curl --fail --location --silent --show-error https://helm.ngc.nvidia.com/nvidia/index.yaml | yq ".entries.gpu-operator[] | select(.version == \"$version\") | .digest"
-   ```
+- **CI waits for you.** Somebody with write access has to select "Approve workflows to run" in the pull request, also after each change of the branch. GitHub demands this for pull requests of a workflow.
+- **Nothing reaches a landscape before you [publish a release](#publish-a-release).** A new driver is urgent if landscapes wait for a Garden Linux version.
+- **To turn an update down,** close its pull request. It comes back with the next version.
+- **To change an update,** push to its branch. From then on, the workflow leaves the branch alone, until the pull request is merged.
+- **What a person must decide** is in the issue "Daily update: a person must decide", for example failed checks or a newer driver branch. It closes itself when nothing is left.
+- **If a run has failed,** start a new one instead of running its failed jobs again.
+- **The workflow needs a setting of the repo:** "Allow GitHub Actions to create and approve pull requests".
 
-4. Render it again, and read what has changed for the shoots:
+You can also run a check yourself. This changes the files in your working tree and prints what to look at. The names are the ones of the branches:
 
-   ```sh
-   go test ./pkg/gpuoperator -update
-   git diff pkg/gpuoperator/testdata/golden.yaml
-   ```
+```sh
+go run ./hack/updates compute driver
+```
 
-5. Run `make test`, and check the versions in [NOTICE.md](NOTICE.md).
+These need a person, and nothing tells you about the last two:
 
-### Update the list of OS versions
-
-A new version of Garden Linux usually has a new kernel. That needs a new release of the installer, and then a new release of this extension before the OS image is offered.
-
-1. Set `installer` in [pkg/osversions/versions.yaml](pkg/osversions/versions.yaml) to the new [release of the installer](https://github.com/gardenlinux/gardenlinux-nvidia-installer/releases). `driver` is the branch of the NVIDIA driver.
-2. Generate the list. It leaves out versions without a driver image and says so.
-
-   ```sh
-   go run ./hack/osversions
-   ```
-
-3. The tests name the versions, so that nobody changes them by accident. Put the new installer and the newest version of Garden Linux into `pkg/osversions/osversions_test.go`, and the new installer into the `repository` in `pkg/gpuoperator/render_test.go`.
-4. Render the chart again, and check that only the `repository` of the driver has changed:
-
-   ```sh
-   go test ./pkg/gpuoperator -update
-   git diff pkg/gpuoperator/testdata/golden.yaml
-   ```
-
-5. Compare the rule for Node Feature Discovery in `pkg/gpuoperator/values.go` with `helm/gpu-operator-values.yaml` in the new release of the installer, and put its version into [NOTICE.md](NOTICE.md).
-6. Run `make test`.
-
-The list only has versions that start with `2150.`. For another major version, change `osPrefix` in `hack/osversions/main.go`.
+- **Another driver branch:** change `driver` in [pkg/osversions/versions.yaml](pkg/osversions/versions.yaml), and the same number in `pkg/osversions/osversions_test.go` and `pkg/gpuoperator/render_test.go`. Then run `go run ./hack/osversions`, `go test ./pkg/gpuoperator -update` and `make test`.
+- **Another major version of Garden Linux:** change `osPrefix` in `hack/osversions/main.go`.
+- **The mock GPU in `test/e2e/mockgpu`:** its settings come from a guide, which can change with every version.
+- **The Debian version of the base image** (`static-debian13` in the `Dockerfile`), and the runner `ubuntu-24.04` in [ci.yaml](.github/workflows/ci.yaml).
 
 ### Allow an exception for a known vulnerability
 
@@ -245,7 +230,7 @@ For each release:
 2. Push a tag on `main`, for example `v0.1.0`, or `v0.1.0-rc.1` for a pre-release. [release.yaml](.github/workflows/release.yaml) does the rest. If it fails after it has pushed an image or a chart, or if the fix needs a new commit, use a new tag.
 3. Raise the `-dev` version in `VERSION`, and in `Chart.yaml` and `values.yaml` of the chart.
 
-GitHub disables the [daily scan](.github/workflows/scan.yaml) after 60 days without activity in the repo. Somebody then has to switch it on again.
+GitHub disables the [daily scan](.github/workflows/scan.yaml) and the [daily update](.github/workflows/updates.yaml) after 60 days without activity in the repo. Somebody then has to switch them on again.
 
 ## Security
 

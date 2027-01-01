@@ -13,20 +13,17 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"regexp"
 	"strings"
-	"time"
 
 	"sigs.k8s.io/yaml"
 
+	"github.com/opendefensecloud/gardener-extension-gpu-nvidia/hack/internal/fetch"
 	"github.com/opendefensecloud/gardener-extension-gpu-nvidia/pkg/osversions"
 )
 
@@ -98,16 +95,16 @@ func check(ctx context.Context, registryURL string, list osversions.List) error 
 	var problems []error
 	for _, version := range list.Versions {
 		tag := imageTag(list.Driver, version.Kernel)
-		digest, err := images.digest(ctx, tag)
+		digest, err := images.Digest(ctx, tag)
 		switch {
-		case errors.Is(err, errNotFound):
-			problems = append(problems, fmt.Errorf("%s: the image %s:%s is missing", version.OS, images.name, tag))
+		case errors.Is(err, fetch.ErrNotFound):
+			problems = append(problems, fmt.Errorf("%s: the image %s:%s is missing", version.OS, images.Name, tag))
 		case err != nil:
 			// This says nothing about the image, and the other requests would probably fail too.
 			return errors.Join(append(problems, fmt.Errorf("%s: can't ask the registry: %w", version.OS, err))...)
 		case digest != version.Digest:
 			problems = append(problems, fmt.Errorf("%s: the image %s:%s has the digest %s, but the list says %s",
-				version.OS, images.name, tag, digest, version.Digest))
+				version.OS, images.Name, tag, digest, version.Digest))
 		}
 	}
 	return errors.Join(problems...)
@@ -131,9 +128,9 @@ func findVersions(ctx context.Context, from sources, installer, driver string, o
 			return nil, fmt.Errorf("%s: can't find the kernel: %w", osVersion, err)
 		}
 		tag := imageTag(driver, kernel)
-		digest, err := images.digest(ctx, tag)
-		if errors.Is(err, errNotFound) {
-			if _, err := fmt.Fprintf(out, "%s: left out, because there is no image %s:%s\n", osVersion, images.name, tag); err != nil {
+		digest, err := images.Digest(ctx, tag)
+		if errors.Is(err, fetch.ErrNotFound) {
+			if _, err := fmt.Fprintf(out, "%s: left out, because there is no image %s:%s\n", osVersion, images.Name, tag); err != nil {
 				return nil, err
 			}
 			continue
@@ -149,9 +146,11 @@ func findVersions(ctx context.Context, from sources, installer, driver string, o
 	return versions, nil
 }
 
+var osVersionFormat = regexp.MustCompile(`^\d+(\.\d+)+$`)
+
 // installerVersions returns the OS versions that an installer release was meant for. Some may have no image.
 func installerVersions(ctx context.Context, baseURL, installer string) ([]string, error) {
-	content, err := get(ctx, fmt.Sprintf("%s/%s/%s/versions.yaml", baseURL, installerRepository, installer), nil)
+	content, err := fetch.Get(ctx, fmt.Sprintf("%s/%s/%s/versions.yaml", baseURL, installerRepository, installer), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -163,9 +162,14 @@ func installerVersions(ctx context.Context, baseURL, installer string) ([]string
 	}
 	var versions []string
 	for _, version := range release.OSVersions {
-		if strings.HasPrefix(version, osPrefix) {
-			versions = append(versions, version)
+		if !strings.HasPrefix(version, osPrefix) {
+			continue
 		}
+		// It becomes a part of URLs, of our list, and of the text of a pull request.
+		if !osVersionFormat.MatchString(version) {
+			return nil, fmt.Errorf("%q isn't a version of Garden Linux", version)
+		}
+		versions = append(versions, version)
 	}
 	return versions, nil
 }
@@ -180,7 +184,7 @@ var (
 // kernelVersion returns the version of the kernel in a Garden Linux version, for example 6.18.70.
 func kernelVersion(ctx context.Context, baseURL, osVersion string) (string, error) {
 	url := fmt.Sprintf("%s/gardenlinux/dists/%s/main/binary-amd64/Packages.gz", baseURL, osVersion)
-	compressed, err := get(ctx, url, nil)
+	compressed, err := fetch.Get(ctx, url, nil)
 	if err != nil {
 		return "", err
 	}
@@ -209,42 +213,9 @@ func imageTag(driver, kernel string) string {
 	return fmt.Sprintf("%s-%s-cloud-amd64-gardenlinux0", driver, kernel)
 }
 
-// repository is the image repository with the drivers of one installer release.
-type repository struct {
-	name, manifestsURL, token string
-}
-
-// openRepository gets the token that ghcr.io wants even for public images.
-func openRepository(ctx context.Context, baseURL, installer string) (repository, error) {
-	name := fmt.Sprintf("%s/%s/driver", installerRepository, installer)
-	content, err := get(ctx, fmt.Sprintf("%s/token?scope=repository:%s:pull", baseURL, name), nil)
-	if err != nil {
-		return repository{}, fmt.Errorf("can't get a token for the repository %s: %w", name, err)
-	}
-	var answer struct {
-		Token string `json:"token"`
-	}
-	if err := json.Unmarshal(content, &answer); err != nil {
-		return repository{}, fmt.Errorf("can't get a token for the repository %s: %w", name, err)
-	}
-	return repository{name: name, manifestsURL: fmt.Sprintf("%s/v2/%s/manifests/", baseURL, name), token: answer.Token}, nil
-}
-
-// digest returns the digest of an image, or errNotFound if there is none with this tag.
-func (r repository) digest(ctx context.Context, tag string) (string, error) {
-	manifest, err := get(ctx, r.manifestsURL+tag, http.Header{
-		"Authorization": {"Bearer " + r.token},
-		"Accept": {
-			"application/vnd.oci.image.index.v1+json",
-			"application/vnd.oci.image.manifest.v1+json",
-			"application/vnd.docker.distribution.manifest.list.v2+json",
-			"application/vnd.docker.distribution.manifest.v2+json",
-		},
-	})
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("sha256:%x", sha256.Sum256(manifest)), nil
+// openRepository opens the image repository with the drivers of one installer release.
+func openRepository(ctx context.Context, registryURL, installer string) (fetch.Repository, error) {
+	return fetch.OpenRepository(ctx, registryURL+"/token?scope=", registryURL, fmt.Sprintf("%s/%s/driver", installerRepository, installer))
 }
 
 // render returns the list as the content of versions.yaml.
@@ -254,7 +225,7 @@ func render(list osversions.List) []byte {
 # SPDX-License-Identifier: Apache-2.0
 
 # The Garden Linux versions with a driver image, their kernel and the digest of that image.
-# installer and driver are set by hand. "go run ./hack/osversions" generates the versions.
+# "go run ./hack/osversions" generates the versions for this installer and driver.
 installer: %q
 driver: %q
 versions:
@@ -263,56 +234,4 @@ versions:
 		fmt.Fprintf(&b, "- os: %s\n  kernel: %s\n  digest: %s\n", version.OS, version.Kernel, version.Digest)
 	}
 	return b.Bytes()
-}
-
-var (
-	// errNotFound means that the server answered and doesn't have what we asked for.
-	errNotFound = errors.New("not found")
-	// retryDelays are the waiting times before get tries again.
-	retryDelays = []time.Duration{time.Second, 3 * time.Second, 9 * time.Second}
-
-	httpClient = &http.Client{Timeout: 30 * time.Second}
-)
-
-// get returns the content of a URL. It tries again if the server is overloaded or can't be reached.
-func get(ctx context.Context, url string, header http.Header) ([]byte, error) {
-	for attempt := 0; ; attempt++ {
-		content, retry, err := getOnce(ctx, url, header)
-		if !retry || attempt == len(retryDelays) {
-			return content, err
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(retryDelays[attempt]):
-		}
-	}
-}
-
-// getOnce returns the content of a URL. retry says whether another try could help.
-func getOnce(ctx context.Context, url string, header http.Header) (content []byte, retry bool, err error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, false, err
-	}
-	request.Header = header
-	response, err := httpClient.Do(request)
-	if err != nil {
-		return nil, true, err
-	}
-	defer func() { _ = response.Body.Close() }()
-
-	switch response.StatusCode {
-	case http.StatusOK:
-		content, err = io.ReadAll(response.Body)
-		if err != nil {
-			return nil, true, fmt.Errorf("%s: the answer broke off: %w", url, err)
-		}
-		return content, false, nil
-	case http.StatusNotFound:
-		return nil, false, fmt.Errorf("%s: %w", url, errNotFound)
-	default:
-		retry = response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError
-		return nil, retry, fmt.Errorf("%s answered %s", url, response.Status)
-	}
 }

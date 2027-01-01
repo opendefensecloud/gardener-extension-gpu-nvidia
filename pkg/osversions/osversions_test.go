@@ -22,7 +22,7 @@ var _ = Describe("the embedded list", func() {
 	})
 
 	It("knows which versions have a driver image", func() {
-		Expect(osversions.Listed("2150.17.0")).To(BeTrue())
+		Expect(osversions.Listed("2150.19.0")).To(BeTrue())
 		Expect(osversions.Listed("2150.99.0")).To(BeFalse())
 		Expect(osversions.Listed("")).To(BeFalse())
 	})

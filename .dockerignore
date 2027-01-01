@@ -2,6 +2,7 @@
 **
 
 !cmd/
+!hack/tools.env
 !pkg/
 !go.mod
 !go.sum

@@ -20,6 +20,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/opendefensecloud/gardener-extension-gpu-nvidia/hack/internal/fetch"
 	"github.com/opendefensecloud/gardener-extension-gpu-nvidia/pkg/osversions"
 )
 
@@ -155,9 +156,9 @@ versions:
 `
 
 	BeforeEach(func() {
-		delays := retryDelays
-		retryDelays = []time.Duration{time.Millisecond, time.Millisecond}
-		DeferCleanup(func() { retryDelays = delays })
+		delays := fetch.RetryDelays
+		fetch.RetryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+		DeferCleanup(func() { fetch.RetryDelays = delays })
 
 		installer = newFakeSite(map[string]string{
 			installerPath: "os_versions:\n- 2150.10.0\n- 2150.9.0\n- 2150.8.0\n- '1877.30'\ncpu_arch:\n- amd64\n",
@@ -227,6 +228,9 @@ versions:
 				packages.bodies[packagesPath("2150.9.0")] = packageIndex("")
 			}, "2150.9.0"),
 			Entry("the installer release doesn't exist", func() { clear(installer.bodies) }, "1.2.3"),
+			Entry("an OS version isn't one", func() {
+				installer.bodies[installerPath] = "os_versions:\n- '2150.10.0/main/binary-amd64/Packages.gz#@user'\n"
+			}, "isn't a version of Garden Linux"),
 			Entry("no version has an image", func() { clear(registry.bodies) }, "no driver image"),
 		)
 	})

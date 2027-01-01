@@ -14,14 +14,9 @@ if [[ "${CI:-}" != "true" || "${GITHUB_ACTIONS:-}" != "true" ]]; then
   exit 1
 fi
 
-kind_version=v0.33.0
-kind_sha256=aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
-# From the release notes of this version of kind. The integration tests use Kubernetes 1.37.
-node_image=kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
-kubectl_version=v1.36.8
-kubectl_sha256=ce77dd448bc306a1dee7b5913fa805b2dd1d6039340b8032b17be1b1c0c79f4d
-
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+# shellcheck source=hack/tools.env
+source hack/tools.env
 
 cluster=e2e
 work="$(mktemp --directory)"
@@ -56,11 +51,11 @@ install_tool() {
 
 # create_cluster installs kind and kubectl, and creates the cluster from the configuration in stdin.
 create_cluster() {
-  install_tool kind "https://github.com/kubernetes-sigs/kind/releases/download/$kind_version/kind-linux-amd64" "$kind_sha256"
-  install_tool kubectl "https://dl.k8s.io/release/$kubectl_version/bin/linux/amd64/kubectl" "$kubectl_sha256"
+  install_tool kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64" "$KIND_SHA256"
+  install_tool kubectl "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl" "$KUBECTL_SHA256"
   # All nodes share the limits of the runner, see "too many open files" in the known issues of kind.
   sudo sysctl --write fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=524288
-  if kind create cluster --name "$cluster" --image "$node_image" --kubeconfig "$KUBECONFIG" --config - --wait 3m --retain; then
+  if kind create cluster --name "$cluster" --image "$KIND_NODE_IMAGE" --kubeconfig "$KUBECONFIG" --config - --wait 3m --retain; then
     return
   fi
   # There is no kubeconfig yet, so finish can't show anything. But --retain has kept the nodes, and they have more logs
