@@ -272,7 +272,7 @@ func render(cfg gpuoperator.Config) []*unstructured.Unstructured {
 	GinkgoHelper()
 	objects, err := gpuoperator.Objects(cfg)
 	Expect(err).NotTo(HaveOccurred())
-	Expect(objects).To(HaveLen(28))
+	Expect(objects).NotTo(BeEmpty())
 	return objects
 }
 

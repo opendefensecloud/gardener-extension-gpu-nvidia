@@ -146,6 +146,8 @@ func findVersions(ctx context.Context, from sources, installer, driver string, o
 	return versions, nil
 }
 
+var osVersionFormat = regexp.MustCompile(`^\d+(\.\d+)+$`)
+
 // installerVersions returns the OS versions that an installer release was meant for. Some may have no image.
 func installerVersions(ctx context.Context, baseURL, installer string) ([]string, error) {
 	content, err := fetch.Get(ctx, fmt.Sprintf("%s/%s/%s/versions.yaml", baseURL, installerRepository, installer), nil)
@@ -160,9 +162,14 @@ func installerVersions(ctx context.Context, baseURL, installer string) ([]string
 	}
 	var versions []string
 	for _, version := range release.OSVersions {
-		if strings.HasPrefix(version, osPrefix) {
-			versions = append(versions, version)
+		if !strings.HasPrefix(version, osPrefix) {
+			continue
 		}
+		// It becomes a part of URLs, of our list, and of the text of a pull request.
+		if !osVersionFormat.MatchString(version) {
+			return nil, fmt.Errorf("%q isn't a version of Garden Linux", version)
+		}
+		versions = append(versions, version)
 	}
 	return versions, nil
 }

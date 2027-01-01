@@ -91,7 +91,7 @@ If the extension reports `False`, Gardener puts `Extension extension (<namespace
 
 **`SystemComponentsHealthy`** says whether the GPU Operator is installed and can serve all GPU worker pools. Examples:
 
-> This version of the extension knows no driver for the Garden Linux version of these worker pools: gpu (2150.16.0). It knows drivers for 2150.19.0, 2150.18.0, …
+> This version of the extension knows no driver for the Garden Linux version of these worker pools: gpu (2150.16.0). It knows drivers for 2150.19.0, …
 
 > GPU nodes need Garden Linux on amd64, so these worker pools can't use their GPUs: gpu (ubuntu on amd64).
 
@@ -126,7 +126,7 @@ The status doesn't show everything. It misses:
 ### In operation
 
 - **Gardener's health checks leave out the pods of the extension, so set up your own alert** on every seed. The expression `kube_deployment_status_replicas_unavailable{deployment="gardener-extension-gpu-nvidia"} > 0` finds an outage if it holds for 15 minutes and Prometheus has the metrics of kube-state-metrics. It also finds an update whose new pods don't start, while the old ones keep running. Without the alert, an outage only shows after 5 minutes in the shoots that use the extension, as conditions with the status `Unknown`. This is the price for limiting an outage to the shoots that use the extension. Up to v0.1.0, Gardener's health check covered these pods. If they weren't healthy, neither was the seed, and then gardenlet doesn't reconcile or delete any shoot on it, not even those without GPUs.
-- **The namespace `gpu-operator` belongs to the extension.** When the last GPU worker pool goes, the operator and this namespace are deleted, with everything that somebody else put there. The 8 CRDs stay on purpose, and labels of NFD may stay on nodes.
+- **The namespace `gpu-operator` belongs to the extension.** When the last GPU worker pool goes, the operator and this namespace are deleted, with everything that somebody else put there. Its CRDs stay on purpose, and labels of NFD may stay on nodes.
 - **If the first installation never succeeded,** for example because an admission policy refuses it, removing the extension leaves behind what was already created. Delete the namespace `gpu-operator` and the objects whose annotation `resources.gardener.cloud/origin` ends in `/extension-gpu-nvidia` by hand.
 - **An update of the operator restarts the toolkit and the device plugin** on all GPU nodes when the shoot is reconciled next. The driver itself stays until a node is replaced, so a fix in the driver needs new nodes.
 - **Deleting a driver pod by hand** evicts the GPU workloads on its node.
@@ -176,7 +176,7 @@ The integration tests start a Kubernetes API server, and the tests on [kind](htt
 
 ### Take new versions
 
-Every night, the workflow [Daily update](.github/workflows/updates.yaml) looks for new versions that are at least two days old. It opens a pull request for each kind, and says in it what to check before the merge:
+Every night, the workflow [Daily update](.github/workflows/updates.yaml) looks for new versions. It opens a pull request for each kind, and says in it what to check before the merge. It waits until a version is two days old, except for Go, kubectl and the test API server, because their sources name no date.
 
 | Branch | What is new |
 |---|---|
@@ -191,8 +191,10 @@ Every night, the workflow [Daily update](.github/workflows/updates.yaml) looks f
 - **CI waits for you.** Somebody with write access has to select "Approve workflows to run" in the pull request, also after each change of the branch. GitHub demands this for pull requests of a workflow.
 - **Nothing reaches a landscape before you [publish a release](#publish-a-release).** A new driver is urgent if landscapes wait for a Garden Linux version.
 - **To turn an update down,** close its pull request. It comes back with the next version.
-- **To change an update,** push to its branch. From then on, the workflow leaves the branch alone.
+- **To change an update,** push to its branch. From then on, the workflow leaves the branch alone, until the pull request is merged.
 - **What a person must decide** is in the issue "Daily update: a person must decide", for example failed checks or a newer driver branch. It closes itself when nothing is left.
+- **If a run has failed,** start a new one instead of running its failed jobs again.
+- **The workflow needs a setting of the repo:** "Allow GitHub Actions to create and approve pull requests".
 
 You can also run a check yourself. This changes the files in your working tree and prints what to look at. The names are the ones of the branches:
 
@@ -200,11 +202,12 @@ You can also run a check yourself. This changes the files in your working tree a
 go run ./hack/updates compute driver
 ```
 
-Three things need a person:
+These need a person, and nothing tells you about the last two:
 
 - **Another driver branch:** change `driver` in [pkg/osversions/versions.yaml](pkg/osversions/versions.yaml), and the same number in `pkg/osversions/osversions_test.go` and `pkg/gpuoperator/render_test.go`. Then run `go run ./hack/osversions`, `go test ./pkg/gpuoperator -update` and `make test`.
 - **Another major version of Garden Linux:** change `osPrefix` in `hack/osversions/main.go`.
 - **The mock GPU in `test/e2e/mockgpu`:** its settings come from a guide, which can change with every version.
+- **The Debian version of the base image** (`static-debian13` in the `Dockerfile`), and the runner `ubuntu-24.04` in [ci.yaml](.github/workflows/ci.yaml).
 
 ### Allow an exception for a known vulnerability
 

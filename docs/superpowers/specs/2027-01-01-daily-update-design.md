@@ -29,7 +29,7 @@ The extension pins the GPU Operator, the driver images, Gardener and its tools. 
 
 | Approach | Trade-off |
 |---|---|
-| **A. Dependabot for what it can do, and our own command for the rest (chosen)** | Nothing to set up. Our command knows how the versions depend on each other. It is code that we have to maintain. |
+| **A. Dependabot for what it can do, and our own command for the rest (chosen)** | Needs only one setting of the repo, which is on already. Our command knows how the versions depend on each other. It is code that we have to maintain. |
 | B. Renovate | Finds versions well. But it can't generate the list of driver images or render the chart without its own runner, and its app needs write access to the repo from somebody who owns the organization. |
 | C. Only Dependabot | Knows nothing about the chart archive, the driver images, the minimum gardenlet or the tools in scripts. |
 
@@ -49,8 +49,9 @@ The extension pins the GPU Operator, the driver images, Gardener and its tools. 
 - **Never downwards.** A version that disappears upstream changes nothing here.
 - **Tools stay on their major version.** A new one is reported. If one source of a tool fails, no tool is updated that night. Otherwise, a pull request that somebody has closed would come back with fewer tools.
 - **Another digest for the same version is no update.** The daily scan reports it for driver images, because it can also mean that somebody has replaced them.
-- **The driver stays on its branch.** 580 was chosen because of its long support. When the installer offers a newer long-term branch, the update reports it and a person decides.
+- **The driver stays on its branch.** 580 was chosen because of its long support. Some releases of the installer leave a branch out, so the update takes the newest one that has ours. When the installer offers a newer long-term branch, the update reports it and a person decides.
 - **Another major version of Garden Linux** is reported as well, because it needs a change in `hack/osversions`.
+- **Go follows Gardener to another minor version,** but takes its newest patch. Gardener often asks for an older one with known vulnerabilities.
 - **An update of Gardener raises the minimum gardenlet,** as Gardener's version skew policy demands. The pull request says so, because a release with it excludes landscapes that haven't updated yet.
 - The mock GPU for the test that doesn't block anything isn't covered. Its settings are copied from a guide, so a new version needs a person.
 
@@ -58,7 +59,7 @@ The extension pins the GPU Operator, the driver images, Gardener and its tools. 
 
 Two jobs, so that the one with write access touches nothing that comes from the internet except for the result:
 
-1. **compute** runs once per branch, with a token that can only read. It changes the files in a checkout of `main` with `go run ./hack/updates compute <name>`, and saves the changed files with a title and a text. It downloads new versions, but doesn't run them.
+1. **compute** runs once per branch, with a token that can only read. It changes the files in a checkout of `main` with `go run ./hack/updates compute <name>`, and saves the changed files with a title and a text. It downloads new versions, but runs none of them, except for a newer Go if Gardener needs it.
 2. **propose** has the token that can write. It starts from a new checkout and accepts only files that belong to the branch. Through GitHub's API, it creates the commit, the branch and the pull request.
 
 Anybody can run the first step by hand. It then changes the working tree, which replaces the manual steps in the README.
@@ -69,6 +70,8 @@ Anybody can run the first step by hand. It then changes the working tree, which 
 - **Closing one turns it down.** It comes back only with another version.
 - **If somebody has pushed to the branch, the update leaves it alone.** So it is fine to fix the code there, for example after a change in Gardener's library.
 - If `main` already has the update, the pull request is closed.
+- **A branch is ours if GitHub has signed its last commit for the workflow.** Nobody else can make such a commit. So the command needs no memory, and a run can go on where another one has failed.
+- Only runs on `main` write anything.
 
 ### CI
 
@@ -87,4 +90,4 @@ One broken source doesn't stop the other updates. The workflow fails, and an iss
 
 - The command runs against fake servers and a copy of the real files of this repo. So if somebody rewrites a text that the update must change, CI fails at once, and not some night later.
 - The step that writes runs against a fake GitHub that records every request.
-- Before the merge, one run on GitHub with old versions on a test branch shows the whole way up to the pull request.
+- Right after the merge, one run on GitHub with old versions on a test branch shows the whole way up to the pull request. This can't happen earlier, because GitHub only starts such a workflow if the default branch has it. The test branch needs its own version of the condition in the job `propose`, and its pull requests and `bot/*` branches must be deleted afterwards.

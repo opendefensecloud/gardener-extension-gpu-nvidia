@@ -30,11 +30,12 @@ func Get(ctx context.Context, url string, header http.Header) ([]byte, error) {
 	return Send(ctx, http.MethodGet, url, header, nil)
 }
 
-// Send sends a request and returns the answer. Like Get, it tries again, so the request must be safe to repeat.
+// Send sends a request and returns the answer. It tries again like Get, but not for a POST. If only the answer to that got
+// lost, the second one could create the same thing twice.
 func Send(ctx context.Context, method, url string, header http.Header, body []byte) ([]byte, error) {
 	for attempt := 0; ; attempt++ {
 		content, retry, err := sendOnce(ctx, method, url, header, body)
-		if !retry || attempt == len(RetryDelays) {
+		if !retry || method == http.MethodPost || attempt == len(RetryDelays) {
 			return content, err
 		}
 		select {

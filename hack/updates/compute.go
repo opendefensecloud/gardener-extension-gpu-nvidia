@@ -4,7 +4,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -22,7 +21,7 @@ import (
 // kinds are the updates. Each has its own branch and pull request.
 var kinds = map[string]kind{
 	"driver": {findDriver, []string{
-		"NOTICE.md", "pkg/gpuoperator/render_test.go", goldenFile, "pkg/osversions/osversions_test.go", osVersionsFile,
+		"NOTICE.md", "README.md", "example/shoot.yaml", "pkg/gpuoperator/render_test.go", goldenFile, "pkg/osversions/osversions_test.go", osVersionsFile,
 	}},
 	"gardener":     {findGardener, []string{"Dockerfile", "README.md", gardenletFile, "go.mod", "go.sum"}},
 	"go":           {findGo, []string{"Dockerfile", "go.mod"}},
@@ -50,6 +49,8 @@ type update struct {
 	// Versions names what is new, for example "Helm v4.3.4". It is empty if there is nothing to update. Whoever closes the
 	// pull request turns down exactly this.
 	Versions string `json:"versions,omitempty"`
+	// Waiting means that there is something newer that can't be used now. Then, an open pull request for an older one stays.
+	Waiting bool `json:"waiting,omitempty"`
 	// Title and Body are the text of the pull request.
 	Title string `json:"title,omitempty"`
 	Body  string `json:"body,omitempty"`
@@ -246,20 +247,31 @@ const minAge = 48 * time.Hour
 
 // newest returns the newest final release, or current if none is newer. fits can rule out versions.
 func (c checkout) newest(current string, releases []release, fits func(version) bool) (string, error) {
+	newer, err := c.newer(current, releases, fits)
+	if err != nil || len(newer) == 0 {
+		return current, err
+	}
+	return newer[0], nil
+}
+
+// newer returns all final releases that are newer than current and old enough, the newest one first.
+func (c checkout) newer(current string, releases []release, fits func(version) bool) ([]string, error) {
 	currentVersion, ok := parseVersion(current)
 	if !ok {
-		return "", fmt.Errorf("%q isn't a final version", current)
+		return nil, fmt.Errorf("%q isn't a final version", current)
 	}
 	candidates := slices.DeleteFunc(slices.Clone(releases), func(r release) bool {
 		v, ok := parseVersion(r.version)
 		return !ok || v.compare(currentVersion) <= 0 || c.now.Sub(r.published) < minAge || (fits != nil && !fits(v))
 	})
-	if len(candidates) == 0 {
-		return current, nil
-	}
-	return slices.MaxFunc(candidates, func(a, b release) int {
+	slices.SortFunc(candidates, func(a, b release) int {
 		versionA, _ := parseVersion(a.version)
 		versionB, _ := parseVersion(b.version)
-		return cmp.Or(versionA.compare(versionB), strings.Compare(a.version, b.version))
-	}).version, nil
+		return versionB.compare(versionA)
+	})
+	var versions []string
+	for _, candidate := range candidates {
+		versions = append(versions, candidate.version)
+	}
+	return versions, nil
 }

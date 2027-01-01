@@ -228,6 +228,9 @@ versions:
 				packages.bodies[packagesPath("2150.9.0")] = packageIndex("")
 			}, "2150.9.0"),
 			Entry("the installer release doesn't exist", func() { clear(installer.bodies) }, "1.2.3"),
+			Entry("an OS version isn't one", func() {
+				installer.bodies[installerPath] = "os_versions:\n- '2150.10.0/main/binary-amd64/Packages.gz#@user'\n"
+			}, "isn't a version of Garden Linux"),
 			Entry("no version has an image", func() { clear(registry.bodies) }, "no driver image"),
 		)
 	})

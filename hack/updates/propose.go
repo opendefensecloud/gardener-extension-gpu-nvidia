@@ -50,17 +50,29 @@ type pullRequest struct {
 	Body        string  `json:"body"`
 	MergedAt    *string `json:"merged_at"`
 	PullRequest any     `json:"pull_request"`
-	User        struct {
+	Head        struct {
+		SHA string `json:"sha"`
+	} `json:"head"`
+	User struct {
 		Login string `json:"login"`
 	} `json:"user"`
 }
 
 // proposeAll handles the results of all checks. A problem with one doesn't stop the others.
 func (p proposer) proposeAll(ctx context.Context, dir string) error {
+	// "Re-run failed jobs" starts with the old commit again. Our commits would then bring back what is merged since.
+	current, err := p.head(ctx, p.base)
+	if err != nil {
+		return err
+	}
+	if current != p.commit {
+		return fmt.Errorf("%s has moved on from %s to %s since this run started, so start a new run instead of this one", p.base, p.commit, current)
+	}
+
 	var problems []error
 	var decisions []string
 	for _, name := range slices.Sorted(maps.Keys(kinds)) {
-		notes, err := p.proposeOne(ctx, name, filepath.Join(dir, "update-"+name))
+		notes, err := p.proposeOne(ctx, name, filepath.Join(dir, name))
 		if err != nil {
 			err = fmt.Errorf("%s: %w", name, err)
 			problems = append(problems, err)
@@ -129,24 +141,25 @@ func readFiles(dir string, kind kind) (map[string][]byte, error) {
 	return files, err
 }
 
-// marker is hidden at the end of each pull request. It says what it proposes, which files it has changed and how, and the
-// commit that the branch had then.
+// marker is hidden at the end of each pull request. It says what it proposes, and which files it has changed and how.
 type marker struct {
-	versions, files, commit string
+	versions, files string
 }
 
-var markerFormat = regexp.MustCompile(`\n*<!-- daily-update: (.*?) \| (\S*) \| (\S*) -->`)
+var markerFormat = regexp.MustCompile(`\s*<!-- daily-update: ([^|]*) \| (\S*) -->`)
 
 func (m marker) String() string {
-	return fmt.Sprintf("\n\n<!-- daily-update: %s | %s | %s -->", m.versions, m.files, m.commit)
+	return fmt.Sprintf("\n\n<!-- daily-update: %s | %s -->", m.versions, m.files)
 }
 
+// markerOf returns the last marker, because only that one is surely ours.
 func markerOf(body string) marker {
-	match := markerFormat.FindStringSubmatch(body)
-	if match == nil {
+	matches := markerFormat.FindAllStringSubmatch(body, -1)
+	if len(matches) == 0 {
 		return marker{}
 	}
-	return marker{match[1], match[2], match[3]}
+	last := matches[len(matches)-1]
+	return marker{last[1], last[2]}
 }
 
 // hashOf returns a hash of the changed files. A deleted file has no content.
@@ -159,6 +172,8 @@ func hashOf(files map[string][]byte) string {
 }
 
 // propose makes the pull request of a branch fit the update. It returns a note if a person must help.
+//
+// Each step leaves a state that the next run can go on with, because the answer to any request can get lost.
 func (p proposer) propose(ctx context.Context, branch string, result update, files map[string][]byte) (string, error) {
 	owner, _, _ := strings.Cut(p.repository, "/")
 	var all []pullRequest
@@ -174,12 +189,14 @@ func (p proposer) propose(ctx context.Context, branch string, result update, fil
 	if err != nil {
 		return "", err
 	}
-	// Whoever pushes to the branch takes it over.
-	ours := slices.ContainsFunc(all, func(pr pullRequest) bool { return head != "" && markerOf(pr.Body).commit == head })
+	ours, err := p.isOurs(ctx, head, all)
+	if err != nil {
+		return "", err
+	}
 
 	if result.Versions == "" {
 		switch {
-		case !ours:
+		case head == "" || !ours || result.Waiting:
 			return "", nil
 		case open < 0: // Somebody has merged or closed the pull request, and the branch is still there.
 			return "", p.deleteBranch(ctx, branch)
@@ -190,12 +207,11 @@ func (p proposer) propose(ctx context.Context, branch string, result update, fil
 
 	next := marker{versions: result.Versions, files: hashOf(files)}
 	if open >= 0 {
-		last := markerOf(all[open].Body)
 		if !ours {
 			p.log("%s: somebody else has pushed to it, so it stays as it is", branch)
 			return "", nil
 		}
-		if last.versions == next.versions && last.files == next.files {
+		if markerOf(all[open].Body) == next {
 			p.log("%s: pull request #%d is up to date", branch, all[open].Number)
 			return "", nil
 		}
@@ -207,37 +223,50 @@ func (p proposer) propose(ctx context.Context, branch string, result update, fil
 			p.log("%s: pull request #%d for the same versions was closed", branch, all[turnedDown].Number)
 			return "", nil
 		}
-		if head != "" && !ours {
-			return fmt.Sprintf("The branch `%s` has commits of somebody else and no open pull request, so there is none for %s. Delete the branch if nobody needs it.",
-				branch, result.Versions), nil
+		if !ours {
+			return fmt.Sprintf("The branch `%s` has commits of somebody else and no open pull request for `%s`, so there is none for %s. Delete the branch if nobody needs it.",
+				branch, p.base, result.Versions), nil
 		}
 	}
 
-	next.commit, err = p.commitFiles(ctx, result.Title, files)
+	// First the branch, then the text with the marker. If the second request fails, the marker doesn't fit, and the next
+	// run does both again.
+	commit, err := p.commitFiles(ctx, result.Title, files)
 	if err != nil {
+		return "", err
+	}
+	if err := p.setHead(ctx, branch, head, commit); err != nil {
 		return "", err
 	}
 	text := map[string]any{"title": result.Title, "body": result.Body + footer(p.runURL) + next.String()}
 	if open >= 0 {
-		// First the text. If the second request fails, a person has to look at it, but nobody's commits are lost.
-		if err := p.call(ctx, http.MethodPatch, fmt.Sprintf("/pulls/%d", all[open].Number), text, nil); err != nil {
-			return "", err
-		}
-		p.log("%s: pull request #%d now has %s", branch, all[open].Number, result.Versions)
-		return "", p.setHead(ctx, branch, head, next.commit)
+		p.log("%s: pull request #%d gets %s", branch, all[open].Number, result.Versions)
+		return "", p.call(ctx, http.MethodPatch, fmt.Sprintf("/pulls/%d", all[open].Number), text, nil)
 	}
-
-	if err := p.setHead(ctx, branch, head, next.commit); err != nil {
-		return "", err
-	}
+	p.log("%s: opening a pull request for %s", branch, result.Versions)
 	text["head"], text["base"] = branch, p.base
-	var created pullRequest
-	if err := p.call(ctx, http.MethodPost, "/pulls", text, &created); err != nil {
-		// Without a pull request, the next run wouldn't know that the branch is ours.
-		return "", errors.Join(err, p.deleteBranch(ctx, branch))
+	return "", p.call(ctx, http.MethodPost, "/pulls", text, nil)
+}
+
+// isOurs tells whether the commit of a branch may be replaced. This is so if this command has made it, if it is merged, or
+// if there is no branch.
+func (p proposer) isOurs(ctx context.Context, head string, all []pullRequest) (bool, error) {
+	if head == "" || slices.ContainsFunc(all, func(pr pullRequest) bool { return pr.MergedAt != nil && pr.Head.SHA == head }) {
+		return true, nil
 	}
-	p.log("%s: opened pull request #%d for %s", branch, created.Number, result.Versions)
-	return "", nil
+	var commit struct {
+		Author struct {
+			Login string `json:"login"`
+		} `json:"author"`
+		Commit struct {
+			Verification struct {
+				Verified bool `json:"verified"`
+			} `json:"verification"`
+		} `json:"commit"`
+	}
+	// Anybody can write the name of the bot into a commit. But GitHub signs only what the bot has really made.
+	err := p.call(ctx, http.MethodGet, "/commits/"+head, nil, &commit)
+	return commit.Author.Login == bot && commit.Commit.Verification.Verified, err
 }
 
 func footer(runURL string) string {
@@ -253,16 +282,16 @@ Opened by the [daily update](%s).
 
 // withdraw closes a pull request that isn't needed any more. Without the marker, it doesn't count as turned down.
 func (p proposer) withdraw(ctx context.Context, branch string, pr pullRequest) error {
-	comment := map[string]any{"body": fmt.Sprintf("There is nothing left to update here, so the [daily update](%s) closes this.", p.runURL)}
-	if err := p.call(ctx, http.MethodPost, fmt.Sprintf("/issues/%d/comments", pr.Number), comment, nil); err != nil {
-		return err
-	}
+	p.log("%s: closing pull request #%d", branch, pr.Number)
 	change := map[string]any{"state": "closed", "body": markerFormat.ReplaceAllString(pr.Body, "")}
 	if err := p.call(ctx, http.MethodPatch, fmt.Sprintf("/pulls/%d", pr.Number), change, nil); err != nil {
 		return err
 	}
-	p.log("%s: closed pull request #%d", branch, pr.Number)
-	return p.deleteBranch(ctx, branch)
+	comment := map[string]any{"body": fmt.Sprintf("There is nothing left to update here, so the [daily update](%s) closes this.", p.runURL)}
+	return errors.Join(
+		p.call(ctx, http.MethodPost, fmt.Sprintf("/issues/%d/comments", pr.Number), comment, nil),
+		p.deleteBranch(ctx, branch),
+	)
 }
 
 type gitObject struct {
@@ -340,30 +369,48 @@ func (p proposer) report(ctx context.Context, decisions []string) error {
 		if open < 0 {
 			return nil
 		}
-		p.log("closing issue #%d", all[open].Number)
-		change := map[string]any{"state": "closed", "body": markerFormat.ReplaceAllString(all[open].Body, "")}
-		return p.call(ctx, http.MethodPatch, fmt.Sprintf("/issues/%d", all[open].Number), change, nil)
+		return p.closeIssue(ctx, all[open])
 	}
 
 	text := strings.Join(decisions, "\n\n")
 	next := marker{versions: "issue", files: hashOf(map[string][]byte{"": []byte(text)})}
-	known := func(issue pullRequest) bool { return markerOf(issue.Body).files == next.files }
+	known := func(issue pullRequest) bool { return markerOf(issue.Body) == next }
+	turnedDown := slices.ContainsFunc(all, func(issue pullRequest) bool { return issue.State != "open" && known(issue) })
 	content := map[string]any{"body": fmt.Sprintf("The [daily update](%s) can't go on alone here:\n\n%s\n\nThis issue closes itself when nothing is left. If you close it, it stays closed until something changes.%s",
 		p.runURL, text, next)}
-	if open >= 0 {
-		if known(all[open]) {
-			return nil
-		}
-		p.log("changing issue #%d", all[open].Number)
-		return p.call(ctx, http.MethodPatch, fmt.Sprintf("/issues/%d", all[open].Number), content, nil)
-	}
-	if slices.ContainsFunc(all, known) {
+	switch {
+	case turnedDown && open < 0:
 		p.log("somebody has closed the issue with the same content")
 		return nil
+	case turnedDown:
+		return p.closeIssue(ctx, all[open])
+	case open < 0:
+		p.log("opening an issue")
+		content["title"] = issueTitle
+		return p.call(ctx, http.MethodPost, "/issues", content, nil)
+	case known(all[open]):
+		return nil
 	}
-	content["title"] = issueTitle
-	p.log("opening an issue")
-	return p.call(ctx, http.MethodPost, "/issues", content, nil)
+
+	p.log("changing issue #%d", all[open].Number)
+	if err := p.call(ctx, http.MethodPatch, fmt.Sprintf("/issues/%d", all[open].Number), content, nil); err != nil {
+		return err
+	}
+	// GitHub notifies nobody about a changed text, only about a comment.
+	before := strings.ReplaceAll(all[open].Body, "\r\n", "\n")
+	added := slices.DeleteFunc(slices.Clone(decisions), func(decision string) bool { return strings.Contains(before, decision) })
+	if len(added) == 0 {
+		return nil
+	}
+	comment := map[string]any{"body": "This is new:\n\n" + strings.Join(added, "\n\n")}
+	return p.call(ctx, http.MethodPost, fmt.Sprintf("/issues/%d/comments", all[open].Number), comment, nil)
+}
+
+// closeIssue closes our issue. Without the marker, it doesn't count as closed by a person.
+func (p proposer) closeIssue(ctx context.Context, issue pullRequest) error {
+	p.log("closing issue #%d", issue.Number)
+	change := map[string]any{"state": "closed", "body": markerFormat.ReplaceAllString(issue.Body, "")}
+	return p.call(ctx, http.MethodPatch, fmt.Sprintf("/issues/%d", issue.Number), change, nil)
 }
 
 // call sends a request to GitHub's API and reads the answer into a value.
@@ -397,7 +444,9 @@ func (p proposer) log(format string, args ...any) {
 	_, _ = fmt.Fprintf(p.out, format+"\n", args...)
 }
 
+var fence = regexp.MustCompile(`~{3,}`)
+
 // codeBlock returns a text as Markdown that GitHub shows as it is. So a name such as x@v1 doesn't notify a user.
 func codeBlock(text string) string {
-	return "~~~~\n" + strings.ReplaceAll(text, "~~~~", "~~~") + "\n~~~~"
+	return "~~~~\n" + fence.ReplaceAllString(text, "~~") + "\n~~~~"
 }

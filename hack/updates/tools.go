@@ -237,9 +237,12 @@ func (t *tools) updateKind(ctx context.Context, minor int) error {
 			break
 		}
 	}
-	// Somebody can edit the release notes later. So another digest alone isn't an update.
 	if node[1] != currentNode[1] {
 		t.changed("Kubernetes in the tests on kind", currentNode[1], node[1], url)
+	}
+	// Each release of kind has its own images, even for the same version of Kubernetes. But somebody can also edit the
+	// release notes later. So without a new release, another digest alone isn't an update.
+	if newest != current || node[1] != currentNode[1] {
 		if err := t.set("KIND_NODE_IMAGE", node[0]); err != nil {
 			return err
 		}

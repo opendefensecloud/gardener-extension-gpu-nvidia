@@ -41,6 +41,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/opendefensecloud/gardener-extension-gpu-nvidia/pkg/controller/healthcheck"
+	"github.com/opendefensecloud/gardener-extension-gpu-nvidia/pkg/osversions"
 )
 
 const (
@@ -781,7 +782,7 @@ func pool(name, machineType, image string) gardencorev1beta1.Worker {
 		Name: name,
 		Machine: gardencorev1beta1.Machine{
 			Type:         machineType,
-			Image:        &gardencorev1beta1.ShootMachineImage{Name: image, Version: ptr.To("2150.19.0")},
+			Image:        &gardencorev1beta1.ShootMachineImage{Name: image, Version: ptr.To(osversions.Supported()[0])},
 			Architecture: ptr.To("amd64"),
 		},
 	}

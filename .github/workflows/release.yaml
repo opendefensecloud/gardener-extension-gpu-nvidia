@@ -74,8 +74,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Read the versions of the tools
-        run: grep '^[A-Z]' hack/tools.env >> "$GITHUB_ENV"
+      - name: Read the version of BuildKit
+        run: grep '^BUILDKIT_IMAGE=' hack/tools.env >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           cache-binary: false
@@ -199,11 +199,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Before the artifact, which could contain this file, too. Its job has no rights, and this one must not depend on it.
+      - name: Read the version of Helm
+        run: grep '^HELM_VERSION=' hack/tools.env >> "$GITHUB_ENV"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-image
-      - name: Read the versions of the tools
-        run: grep '^[A-Z]' hack/tools.env >> "$GITHUB_ENV"
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: ${{ env.HELM_VERSION }}
@@ -219,6 +220,8 @@ jobs:
       - name: Package the chart with the digest of the image
         run: |
           name="${CHART##*/}"
+          # sed could run other commands if this were something else.
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           sed -i "s|^  tag: .*|  tag: $GITHUB_REF_NAME@$IMAGE_DIGEST|" "charts/$name/values.yaml"
           cp LICENSE NOTICE.md "charts/$name/"
           helm package "charts/$name" --version "$GITHUB_REF_NAME" --app-version "$GITHUB_REF_NAME"

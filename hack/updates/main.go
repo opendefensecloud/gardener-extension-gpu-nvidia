@@ -24,6 +24,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -79,16 +80,20 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 }
 
+var downloads = regexp.MustCompile(`(?m)^go: downloading .*\n`)
+
 // runCommand runs a command in a directory and returns what it prints. The error contains the end of that.
 func runCommand(ctx context.Context, dir, name string, args ...string) (string, error) {
 	command := exec.CommandContext(ctx, name, args...)
 	command.Dir = dir
 	// A new version of Gardener can need a newer Go than the one that runs this.
 	command.Env = append(os.Environ(), "GOTOOLCHAIN=auto")
-	output, err := command.CombinedOutput()
+	content, err := command.CombinedOutput()
+	// These lines have another order every time, so the same error would look like a new one.
+	output := downloads.ReplaceAllString(string(content), "")
 	if err != nil {
 		tail := output[max(0, len(output)-2000):]
-		return string(output), fmt.Errorf("%s %s: %w\n%s", name, strings.Join(args, " "), err, tail)
+		return output, fmt.Errorf("%s %s: %w\n%s", name, strings.Join(args, " "), err, strings.ToValidUTF8(tail, ""))
 	}
-	return string(output), nil
+	return output, nil
 }

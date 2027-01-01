@@ -39,26 +39,38 @@ func findDriver(ctx context.Context, c checkout) (update, error) {
 	if err != nil {
 		return update{}, err
 	}
-	newest, err := c.newest(before.Installer, releasesOf(releases), nil)
+	newer, err := c.newer(before.Installer, releasesOf(releases), nil)
 	if err != nil {
 		return update{}, err
-	}
-	offered, err := c.installerVersions(ctx, newest)
-	if err != nil {
-		return update{}, err
-	}
-	notes := append(c.newerDriverBranches(ctx, newest, before.Driver, offered.Drivers), newerGardenLinux(newest, before.Versions[0].OS, offered.OSVersions)...)
-	if newest == before.Installer {
-		return update{Notes: notes}, nil
-	}
-	driver := driverOf(before.Driver, offered.Drivers)
-	if driver == "" {
-		return update{Notes: append(notes, fmt.Sprintf("[Installer %s](%s) has no driver of branch %s any more, so the list of OS versions can't be updated. Decide which branch comes next.",
-			newest, installerURL(newest), before.Driver))}, nil
 	}
 	previous, err := c.installerVersions(ctx, before.Installer)
 	if err != nil {
 		return update{}, err
+	}
+
+	// Not every installer has a driver of every branch. Take the newest one that has ours.
+	newest, driver := before.Installer, ""
+	latest, latestName := previous, before.Installer
+	for i, installer := range newer {
+		offered, err := c.installerVersions(ctx, installer)
+		if err != nil {
+			return update{}, err
+		}
+		if i == 0 {
+			latest, latestName = offered, installer
+		}
+		if driver = driverOf(before.Driver, offered.Drivers); driver != "" {
+			newest = installer
+			break
+		}
+	}
+	notes := append(c.newerDriverBranches(ctx, latestName, before.Driver, latest.Drivers), newerGardenLinux(latestName, before.Versions[0].OS, latest.OSVersions)...)
+	if latestName != newest {
+		notes = append(notes, fmt.Sprintf("[Installer %s](%s) has no driver of branch %s. Some releases have left one out before. If the next one has none either, decide which branch comes next.",
+			latestName, installerURL(latestName), before.Driver))
+	}
+	if newest == before.Installer {
+		return update{Notes: notes}, nil
 	}
 
 	if err := c.replace(osVersionsFile, fmt.Sprintf("installer: %q", before.Installer), fmt.Sprintf("installer: %q", newest)); err != nil {
@@ -76,6 +88,9 @@ func findDriver(ctx context.Context, c checkout) (update, error) {
 		c.replace("pkg/osversions/osversions_test.go", fmt.Sprintf("Installer()).To(Equal(%q))", before.Installer), fmt.Sprintf("Installer()).To(Equal(%q))", newest)),
 		c.replace("pkg/osversions/osversions_test.go", fmt.Sprintf("%q", before.Versions[0].OS), fmt.Sprintf("%q", after.Versions[0].OS)),
 		c.replace("pkg/gpuoperator/render_test.go", "gardenlinux-nvidia-installer/"+before.Installer, "gardenlinux-nvidia-installer/"+newest),
+		// Examples that somebody copies must name a version that has a driver.
+		c.replace("README.md", before.Versions[0].OS, after.Versions[0].OS),
+		c.replace("example/shoot.yaml", before.Versions[0].OS, after.Versions[0].OS),
 		c.replace("NOTICE.md", "(https://github.com/"+installerRepository+") "+before.Installer, "(https://github.com/"+installerRepository+") "+newest),
 	); err != nil {
 		return update{}, err

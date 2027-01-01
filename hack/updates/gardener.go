@@ -31,11 +31,12 @@ func findGardener(ctx context.Context, c checkout) (update, error) {
 	if err != nil {
 		return update{}, err
 	}
-	releases, err := c.moduleReleases(ctx, gardenerModule, current)
+	// The Go module proxy has the date of the commit, which can be days older than the release.
+	releases, err := c.githubReleases(ctx, "gardener/gardener")
 	if err != nil {
 		return update{}, err
 	}
-	newest, err := c.newest(current, releases, nil)
+	newest, err := c.newest(current, releasesOf(releases), nil)
 	if err != nil || newest == current {
 		return update{}, err
 	}
@@ -47,21 +48,26 @@ func findGardener(ctx context.Context, c checkout) (update, error) {
 	if _, err := c.run(ctx, c.dir, "go", "get", gardenerModule+"@"+newest, gardenerModule+"/pkg/apis@"+newest); err != nil {
 		return update{}, err
 	}
+	warning := ""
 	if _, err := c.run(ctx, c.dir, "go", "mod", "tidy"); err != nil {
-		return update{}, err
+		// This is so if Gardener has moved or removed a package that we import. -e does what is possible.
+		if _, err := c.run(ctx, c.dir, "go", "mod", "tidy", "-e"); err != nil {
+			return update{}, err
+		}
+		warning = "\n> [!WARNING]\n> Our code doesn't fit this version yet. Change it and push that to this branch. `go mod tidy` says:\n\n" + codeBlock(err.Error()) + "\n"
 	}
 	newGo, err := c.find("go.mod", goVersion)
 	if err != nil {
 		return update{}, err
 	}
 	if newGo != oldGo {
-		found, err := c.useGo(ctx, newGo)
-		if err != nil {
+		if err := c.useGoFor(ctx, newGo); err != nil {
 			return update{}, err
 		}
-		if !found {
-			return update{}, fmt.Errorf("there is no image golang:%s on Docker Hub, but Gardener %s needs this version", newGo, newest)
-		}
+	}
+	replaced, err := c.replacedModules(ctx, newest)
+	if err != nil {
+		return update{}, err
 	}
 	if err := errors.Join(
 		c.replace(gardenletFile, current, newest),
@@ -80,10 +86,50 @@ func findGardener(ctx context.Context, c checkout) (update, error) {
 
 Check before the merge:
 
-- [ ] The README still names the right [Kubernetes versions](https://github.com/gardener/gardener/blob/%[2]s/docs/usage/shoot/supported_k8s_versions.md).
+- [ ] The README still names the right [Kubernetes versions](https://github.com/gardener/gardener/blob/%[2]s/docs/usage/shoot-operations/supported_k8s_versions.md).
 - [ ] The release notes of Gardener have no change for extensions that we must follow.
-`, current, newest),
+%[3]s%[4]s`, current, newest, replaced, warning),
 	}, nil
+}
+
+// useGoFor puts the newest patch of a Go version into go.mod and the Dockerfile. Gardener often asks for an older one, which
+// can have known vulnerabilities.
+func (c checkout) useGoFor(ctx context.Context, needed string) error {
+	newest, _, err := c.newestGo(ctx, needed)
+	if err != nil {
+		return err
+	}
+	for _, version := range []string{newest, needed} {
+		found, err := c.useGo(ctx, version)
+		if err != nil {
+			return err
+		}
+		if found {
+			return c.replace("go.mod", "go "+needed+"\n", "go "+version+"\n")
+		}
+	}
+	return fmt.Errorf("there is no image golang:%s on Docker Hub", needed)
+}
+
+var replacement = regexp.MustCompile(`(?m)^(?:replace )?\s*([\w./~-]+(?: v[\w.+-]+)?) => ([\w./~-]+(?: v[\w.+-]+)?)`)
+
+// replacedModules returns a check for the pull request if this version of Gardener replaces modules. Go follows that only
+// when it builds Gardener itself.
+func (c checkout) replacedModules(ctx context.Context, version string) (string, error) {
+	content, err := fetch.Get(ctx, fmt.Sprintf("%s/%s/@v/%s.mod", c.from.goProxy, gardenerModule, version), nil)
+	if err != nil {
+		return "", err
+	}
+	var modules []string
+	for _, match := range replacement.FindAllStringSubmatch(string(content), -1) {
+		if !strings.HasPrefix(match[2], "./") {
+			modules = append(modules, fmt.Sprintf("`%s` with `%s`", match[1], match[2]))
+		}
+	}
+	if len(modules) == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("- [ ] Gardener replaces %s, which doesn't apply to us. Either we don't need that, or our `go.mod` gets the same line.\n", strings.Join(modules, ", ")), nil
 }
 
 // findGo updates Go to the newest patch. Another minor version comes with Gardener.
@@ -92,43 +138,27 @@ func findGo(ctx context.Context, c checkout) (update, error) {
 	if err != nil {
 		return update{}, err
 	}
-	currentVersion, ok := parseVersion(current)
-	if !ok {
-		return update{}, fmt.Errorf("go.mod has the Go version %q", current)
-	}
-
-	content, err := fetch.Get(ctx, c.from.goDownloads+"/dl/?mode=json", nil)
+	newest, supported, err := c.newestGo(ctx, current)
 	if err != nil {
 		return update{}, err
 	}
-	var downloads []struct {
-		Version string `json:"version"`
-	}
-	if err := json.Unmarshal(content, &downloads); err != nil {
-		return update{}, fmt.Errorf("can't read the list of Go versions: %w", err)
-	}
-	var releases []release
-	supported := false
-	sameMinor := func(v version) bool { return v[0] == currentVersion[0] && v[1] == currentVersion[1] }
-	for _, download := range downloads {
-		name := strings.TrimPrefix(download.Version, "go")
-		releases = append(releases, release{version: name})
-		if v, ok := parseVersion(name); ok && sameMinor(v) {
-			supported = true
-		}
-	}
-	// This list only has the versions that still get fixes.
 	if !supported {
-		return update{Notes: []string{fmt.Sprintf("Go %d.%d gets no fixes any more. Decide whether to move to a newer one before Gardener does.", currentVersion[0], currentVersion[1])}}, nil
+		return update{
+			Waiting: true,
+			Notes:   []string{fmt.Sprintf("The minor version of Go %s gets no fixes any more. Decide whether to move to a newer one before Gardener does.", current)},
+		}, nil
 	}
-	newest, err := c.newest(current, releases, sameMinor)
-	if err != nil || newest == current {
-		return update{}, err
+	if newest == current {
+		return update{}, nil
 	}
 
 	// The image often follows some hours after the release.
-	if found, err := c.useGo(ctx, newest); err != nil || !found {
+	found, err := c.useGo(ctx, newest)
+	if err != nil {
 		return update{}, err
+	}
+	if !found {
+		return update{Waiting: true}, nil
 	}
 	if err := c.replace("go.mod", "go "+current+"\n", "go "+newest+"\n"); err != nil {
 		return update{}, err
@@ -139,4 +169,34 @@ func findGo(ctx context.Context, c checkout) (update, error) {
 		Body: fmt.Sprintf("This updates Go from %s to %s, in `go.mod` and in the image that builds our binary. See the [release history](https://go.dev/doc/devel/release#go%s).\n\n"+
 			"If it fixes a vulnerability that affects the extension, publish a release afterwards.\n", current, newest, newest),
 	}, nil
+}
+
+// newestGo returns the newest patch of a Go version, and whether its minor version still gets fixes.
+func (c checkout) newestGo(ctx context.Context, current string) (newest string, supported bool, err error) {
+	currentVersion, ok := parseVersion(current)
+	if !ok {
+		return "", false, fmt.Errorf("go.mod has the Go version %q", current)
+	}
+	// This list only has the versions that still get fixes.
+	content, err := fetch.Get(ctx, c.from.goDownloads+"/dl/?mode=json", nil)
+	if err != nil {
+		return "", false, err
+	}
+	var downloads []struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(content, &downloads); err != nil {
+		return "", false, fmt.Errorf("can't read the list of Go versions: %w", err)
+	}
+	var releases []release
+	sameMinor := func(v version) bool { return v[0] == currentVersion[0] && v[1] == currentVersion[1] }
+	for _, download := range downloads {
+		name := strings.TrimPrefix(download.Version, "go")
+		releases = append(releases, release{version: name})
+		if v, ok := parseVersion(name); ok && sameMinor(v) {
+			supported = true
+		}
+	}
+	newest, err = c.newest(current, releases, sameMinor)
+	return newest, supported, err
 }

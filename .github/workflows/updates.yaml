@@ -40,19 +40,20 @@ jobs:
           # Without it, GitHub's API answers only a few requests per hour.
           GITHUB_TOKEN: ${{ github.token }}
           NAME: ${{ matrix.name }}
-        run: go run ./hack/updates compute --out "$RUNNER_TEMP/update" "$NAME"
+        run: go run ./hack/updates compute --out "$RUNNER_TEMP/updates/$NAME" "$NAME"
       # Also if it failed, because the result says why.
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: update-${{ matrix.name }}
-          path: ${{ runner.temp }}/update
+          path: ${{ runner.temp }}/updates
           if-no-files-found: ignore
 
   # Opens the pull requests. It runs only code from this repo, and takes only the files that belong to each update.
   propose:
     needs: compute
-    if: ${{ !cancelled() }}
+    # The branches and the issue belong to main. On other branches, only the checks run.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -71,6 +72,8 @@ jobs:
         with:
           pattern: update-*
           path: ${{ runner.temp }}/updates
+          # Every artifact has its own directory inside. Without this, the path would depend on how many there are.
+          merge-multiple: true
       - name: Open, change or close the pull requests and the issue
         env:
           GITHUB_TOKEN: ${{ github.token }}

@@ -114,7 +114,7 @@ func findGPUOperator(ctx context.Context, c checkout) (update, error) {
 
 Check before the merge:
 
-- [ ] The difference in `+"`%[5]s`"+` shows what changes in the shoots. Look for new images, rights and settings.
+- [ ] The difference in `+"`%[5]s`"+` shows what changes in the shoots. Look for new images, rights, settings and CRDs.
 - [ ] The operator needs to run on a GPU node of a test landscape once, because no test here has a GPU.
 
 With the release that contains this, the toolkit and the device plugin restart on all GPU nodes when a shoot is reconciled next.
@@ -125,7 +125,7 @@ With the release that contains this, the toolkit and the device plugin restart o
 // render renders the chart again. It returns a warning for the pull request if the tests fail.
 func (c checkout) render(ctx context.Context) string {
 	if _, err := c.run(ctx, c.dir, "go", "test", "./pkg/gpuoperator", "-update"); err != nil {
-		return "\n> [!WARNING]\n> `go test ./pkg/gpuoperator -update` fails with this version, so the code or its tests must change, too. You can push that to this branch.\n"
+		return "\n> [!WARNING]\n> `go test ./pkg/gpuoperator -update` fails with this version, so the code or its tests must change, too. You can push that to this branch. If `pkg/gpuoperator/testdata/golden.yaml` has no changes here, it is old, because nothing could be rendered.\n"
 	}
 	return ""
 }
