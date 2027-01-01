@@ -33,7 +33,7 @@ import (
 	"github.com/opendefensecloud/gardener-extension-gpu-nvidia/pkg/constants"
 )
 
-//go:embed gpu-operator-v26.7.2.tgz
+//go:embed gpu-operator-v26.7.3.tgz
 var archive []byte
 
 // Config is what differs between shoots.
