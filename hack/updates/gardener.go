@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/opendefensecloud/gardener-extension-gpu-nvidia/hack/internal/fetch"
@@ -48,13 +49,13 @@ func findGardener(ctx context.Context, c checkout) (update, error) {
 	if _, err := c.run(ctx, c.dir, "go", "get", gardenerModule+"@"+newest, gardenerModule+"/pkg/apis@"+newest); err != nil {
 		return update{}, err
 	}
+	missing, err := c.tidy(ctx)
+	if err != nil {
+		return update{}, err
+	}
 	warning := ""
-	if _, err := c.run(ctx, c.dir, "go", "mod", "tidy"); err != nil {
-		// This is so if Gardener has moved or removed a package that we import. -e does what is possible.
-		if _, err := c.run(ctx, c.dir, "go", "mod", "tidy", "-e"); err != nil {
-			return update{}, err
-		}
-		warning = "\n> [!WARNING]\n> Our code doesn't fit this version yet. Change it and push that to this branch. `go mod tidy` says:\n\n" + codeBlock(err.Error()) + "\n"
+	if len(missing) > 0 {
+		warning = "\n> [!WARNING]\n> Our code doesn't fit this version yet. Change it and push that to this branch. `go mod tidy` says:\n\n" + codeBlock(strings.Join(missing, "\n")) + "\n"
 	}
 	newGo, err := c.find("go.mod", goVersion)
 	if err != nil {
@@ -90,6 +91,35 @@ Check before the merge:
 - [ ] The release notes of Gardener have no change for extensions that we must follow.
 %[3]s%[4]s`, current, newest, replaced, warning),
 	}, nil
+}
+
+// packageProblem is the last line of what Go prints about a package that it can't load. The lines before say who imports it.
+var packageProblem = regexp.MustCompile(`(?m)^\t(\S+: .+)$`)
+
+// tidy runs "go mod tidy". If Gardener has moved or removed packages that we import, it does what is possible and returns
+// what Go says about them. Every other problem is an error, because modules could then be missing in go.mod.
+func (c checkout) tidy(ctx context.Context) ([]string, error) {
+	_, err := c.run(ctx, c.dir, "go", "mod", "tidy")
+	if err == nil {
+		return nil, nil
+	}
+	// With -e, Go prints the same, but always succeeds.
+	output, forcedErr := c.run(ctx, c.dir, "go", "mod", "tidy", "-e")
+	if forcedErr != nil {
+		return nil, err
+	}
+	var missing []string
+	for _, match := range packageProblem.FindAllStringSubmatch(output, -1) {
+		if !strings.Contains(match[1], "but does not contain package") {
+			return nil, err
+		}
+		missing = append(missing, match[1])
+	}
+	if len(missing) == 0 {
+		return nil, err
+	}
+	slices.Sort(missing)
+	return slices.Compact(missing), nil
 }
 
 // useGoFor puts the newest patch of a Go version into go.mod and the Dockerfile. Gardener often asks for an older one, which

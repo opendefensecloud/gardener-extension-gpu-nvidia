@@ -39,16 +39,16 @@ The extension pins the GPU Operator, the driver images, Gardener and its tools. 
 |---|---|---|
 | `bot/gpu-operator` | The chart of the GPU Operator, its digest, the rendered manifests, the notice | NVIDIA's Helm repository |
 | `bot/driver` | The installer release and the list of Garden Linux versions with a driver image | GitHub releases of the installer, and what `hack/osversions` reads |
-| `bot/gardener` | Gardener's library with all Go modules that it needs, and the minimum gardenlet | Go module proxy |
+| `bot/gardener` | Gardener's library with all Go modules that it needs, and the minimum gardenlet | GitHub releases, Go module proxy |
 | `bot/go` | The Go version in `go.mod` and the builder image | go.dev, Docker Hub |
 | `bot/tools` | Everything in `hack/tools.env`: linter, vulnerability check, Helm, kind, kubectl, BuildKit, test API server | GitHub releases, Go module proxy, dl.k8s.io, Docker Hub |
 | Dependabot | GitHub Actions and the base image of our image | |
 
 - **Go modules:** every direct dependency of ours is also one of Gardener's, so they only move together with Gardener. For vulnerabilities, Dependabot's security updates are on, and the daily scan reports what it finds.
-- **Only final releases count, and only after two days** *(author's call)*. Broken releases are often replaced within a day. Sources without a date are exempt: Go, kubectl and the test API server. GitHub Actions wait 7 days, because they run in the release with write access, and a stolen one is usually found within days.
+- **Only final releases count, and only after two days** *(author's call)*. Broken releases are often replaced within a day. Sources without a date are exempt: Go, kubectl and the test API server. For the vulnerability check, only the date of the commit is known, which can be older than the release. GitHub Actions wait 7 days, because they run in the release with write access, and a stolen one is usually found within days.
 - **Never downwards.** A version that disappears upstream changes nothing here.
 - **Tools stay on their major version.** A new one is reported. If one source of a tool fails, no tool is updated that night. Otherwise, a pull request that somebody has closed would come back with fewer tools.
-- **Another digest for the same version is no update.** The daily scan reports it for driver images, because it can also mean that somebody has replaced them.
+- **Another digest for the same version is no update.** The daily scan reports it for driver images, because it can also mean that somebody has replaced them. An open pull request gets the new digest, though, and then CI needs another approval. This mostly happens with the image of Go, which Docker builds again from time to time.
 - **The driver stays on its branch.** 580 was chosen because of its long support. Some releases of the installer leave a branch out, so the update takes the newest one that has ours. When the installer offers a newer long-term branch, the update reports it and a person decides.
 - **Another major version of Garden Linux** is reported as well, because it needs a change in `hack/osversions`.
 - **Go follows Gardener to another minor version,** but takes its newest patch. Gardener often asks for an older one with known vulnerabilities.
@@ -70,7 +70,7 @@ Anybody can run the first step by hand. It then changes the working tree, which 
 - **Closing one turns it down.** It comes back only with another version.
 - **If somebody has pushed to the branch, the update leaves it alone.** So it is fine to fix the code there, for example after a change in Gardener's library.
 - If `main` already has the update, the pull request is closed.
-- **A branch is ours if GitHub has signed its last commit for the workflow.** Nobody else can make such a commit. So the command needs no memory, and a run can go on where another one has failed.
+- **A branch is ours if the workflow is the author of its last commit, and GitHub itself is the committer and has signed it.** The author alone isn't enough, because `git commit --amend` keeps it. Nobody else can make such a commit. So the command needs no memory, and a run can go on where another one has failed.
 - Only runs on `main` write anything.
 
 ### CI
