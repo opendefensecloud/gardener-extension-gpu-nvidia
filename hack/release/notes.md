@@ -6,7 +6,7 @@
 This Gardener extension installs NVIDIA's GPU Operator in shoots with GPU worker pools. The [README](https://github.com/{{ $repo }}/blob/{{ .Tag }}/README.md) says how to register it and what to know before you use it.
 
 > [!WARNING]
-> This extension hasn't run on a node with a real GPU yet. All tests so far ran on clusters without GPUs. It hasn't run in a Gardener landscape either: the tests use Gardener's resource manager, but no gardenlet.
+> The tests of this release ran without a GPU and without a gardenlet. With real GPUs, only v0.1.0 has run so far, in one Gardener landscape. Nobody has confirmed yet that the last GPU worker pool can be removed from a running shoot there. Try this release on a shoot that nobody depends on first.
 
 ## Content
 
@@ -21,6 +21,7 @@ This Gardener extension installs NVIDIA's GPU Operator in shoots with GPU worker
 | Component | Version |
 |---|---|
 | Gardener, built and tested with | {{ .Gardener }} |
+| Oldest supported gardenlet | {{ .Gardener }} |
 | NVIDIA GPU Operator | {{ .GPUOperator }} |
 | NVIDIA driver branch | {{ .Driver }} |
 | Garden Linux NVIDIA installer | {{ .Installer }} |

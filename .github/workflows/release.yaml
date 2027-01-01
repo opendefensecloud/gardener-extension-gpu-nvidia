@@ -326,7 +326,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          options=()
+          # GitHub adds the pull requests since the last release to the notes.
+          options=(--generate-notes)
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
             options+=(--prerelease --latest=false)
           fi

@@ -49,6 +49,11 @@ Settled with the maintainer on 2026-12-30.
 
 Decision 1 matters because gardenlet refuses to reconcile or delete a shoot while an extension it uses is unhealthy. With `autoEnable`, an outage of this extension would block every shoot that has workers. A landscape can still switch `autoEnable` on in its own registration; the code is the same.
 
+That alone isn't enough, which was only noticed after v0.1.0: the objects of an extension also count for the condition `SeedSystemComponentsHealthy` of the seed, and while that is `False`, gardenlet reconciles and deletes no shoot on the seed at all. So since v0.2.0, our Deployment has the annotation `resources.gardener.cloud/skip-health-check`. Two consequences:
+
+- Gardener no longer shows an outage of the extension. Operators need their own alert.
+- gardenlet no longer waits for our pods before it deploys the first shoot that uses the extension. If our webhook isn't there yet, the shoot's resource manager gets no argument. The lifecycle controller notices that and fails, and gardenlet deploys the resource manager again when it retries.
+
 ## Approaches
 
 | Approach | Trade-off |

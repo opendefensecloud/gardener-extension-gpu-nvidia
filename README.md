@@ -5,7 +5,7 @@ This [Gardener](https://gardener.cloud) extension gives shoots working NVIDIA GP
 To do that, it installs NVIDIA's [GPU Operator](https://github.com/NVIDIA/gpu-operator) with fixed settings, and takes the driver from the ready-made images of the [Garden Linux NVIDIA installer](https://github.com/gardenlinux/gardenlinux-nvidia-installer).
 
 > [!WARNING]
-> **This extension hasn't been tested with a real GPU yet.** All tests so far ran on clusters without GPUs. It hasn't run in a Gardener landscape either: the tests use Gardener's resource manager, but no gardenlet. Try it on a shoot that nobody depends on first.
+> **This extension is new.** With real GPUs, only v0.1.0 has run so far, in one Gardener landscape. Nobody has confirmed yet that the last GPU worker pool can be removed from a running shoot there. The automated tests have neither GPUs nor a gardenlet. Try the extension on a shoot that nobody depends on first.
 
 ## Requirements
 
@@ -25,14 +25,14 @@ Self-hosted shoots (`gardenadm bootstrap`) aren't supported. The extension adds 
 You need access to the garden's runtime cluster. Set `version` to the [release](https://github.com/opendefensecloud/gardener-extension-gpu-nvidia/releases) that you want to install:
 
 ```sh
-version=v0.1.0
+version=v0.2.0
 curl --fail --location --remote-name "https://github.com/opendefensecloud/gardener-extension-gpu-nvidia/releases/download/$version/extension.yaml"
 kubectl apply --filename extension.yaml
 ```
 
 The file refers to the Helm chart by its digest, and the chart refers to the image by its digest. To check the file before you apply it, see [Verify the signatures](#verify-the-signatures). To update, apply the file of a newer release.
 
-Gardener installs the extension on a seed when the first Shoot there names it, so at first there is no pod. If the installation fails, `kubectl get extop extension-gpu-nvidia --output yaml` in the runtime cluster shows why, in the condition `ControllerInstallationsHealthy`.
+Gardener installs the extension on a seed when the first Shoot there names it, so at first there is no pod. If the installation fails, `kubectl get extop extension-gpu-nvidia --output yaml` in the runtime cluster shows why, in the condition `ControllerInstallationsHealthy`. But this doesn't show if the pods of the extension [can't start](#in-operation).
 
 You can change the [values of the chart](charts/gardener-extension-gpu-nvidia/values.yaml), for example the replicas, the resources, the log level, or how long a GPU node may take until the Shoot reports a problem:
 
@@ -46,7 +46,7 @@ spec:
 
 Keep these values in your own copy of `extension.yaml`. For an update, only take over the new `ref`, because the file of the new release doesn't have your values and applying it would remove them.
 
-The registration doesn't set `autoEnable`. Better leave it that way: gardenlet neither reconciles nor deletes a shoot while an extension that the shoot uses is unhealthy. With `autoEnable`, an outage of this extension would block every shoot with workers.
+The registration doesn't set `autoEnable`. Better leave it that way: during an outage of this extension, gardenlet can neither reconcile nor delete the shoots that use it. With `autoEnable`, that would be every shoot with workers.
 
 ## Use it in a shoot
 
@@ -95,7 +95,7 @@ If the extension reports `False`, Gardener puts `Extension extension (<namespace
 
 > GPU nodes need Garden Linux on amd64, so these worker pools can't use their GPUs: gpu (ubuntu on amd64).
 
-> The GPU Operator isn't installed, because the shoot has objects of another GPU Operator or of Node Feature Discovery: Namespace gpu-operator. Remove them, or remove the extension gpu-nvidia from the Shoot to keep them.
+> The GPU Operator isn't installed, because the shoot has objects of another GPU Operator or of Node Feature Discovery: Namespace gpu-operator. Remove them, or set disabled: true for the extension gpu-nvidia in the Shoot to keep them.
 
 After you have removed such objects, the next reconciliation of the Shoot installs the operator. To start it at once, annotate the Shoot with `gardener.cloud/operation=reconcile`.
 
@@ -117,14 +117,15 @@ The status doesn't show everything. It misses:
 
 ### When it applies
 
-- **A GPU worker pool gets no driver and no warning** if the Shoot doesn't name the extension.
+- **A GPU worker pool gets no driver and no warning** if the Shoot doesn't name the extension, or sets `disabled: true` for it.
 - **Every machine type with `gpu` above 0 counts as NVIDIA.** GPUs that are attached separately on GCP, such as a T4 on an N1 machine, aren't detected.
 - **All GPU worker pools of a shoot need Garden Linux on amd64.** The operator reads the operating system from one node and uses it for all, so don't mix them with others.
-- **An existing GPU Operator or Node Feature Discovery (NFD), their leftover CRDs, a namespace called `gpu-operator`, or a RuntimeClass called `nvidia`, `nvidia-cdi` or `nvidia-legacy`** block the installation until somebody removes them. If you want to keep your own operator, don't name this extension in the Shoot.
+- **An existing GPU Operator or Node Feature Discovery (NFD), their leftover CRDs, a namespace called `gpu-operator`, or a RuntimeClass called `nvidia`, `nvidia-cdi` or `nvidia-legacy`** block the installation until somebody removes them. If you want to keep your own operator, don't name this extension in the Shoot, or set `disabled: true` for it. Gardener treats both the same.
 - **Don't offer an OS image before its driver image exists** and a release of this extension lists it. Otherwise, an OS update takes the GPUs away from running workloads.
 
 ### In operation
 
+- **Gardener doesn't show an outage of the extension, so set up your own alert** on every seed. The expression `kube_deployment_status_replicas_available{deployment="gardener-extension-gpu-nvidia"} == 0` finds it, if Prometheus has the metrics of kube-state-metrics. This is the price for limiting an outage to the shoots that use the extension. Up to v0.1.0, Gardener's health check covered these pods. If they weren't healthy, neither was the seed, and then gardenlet doesn't reconcile or delete any shoot on it, not even those without GPUs.
 - **The namespace `gpu-operator` belongs to the extension.** When the last GPU worker pool goes, the operator and this namespace are deleted, with everything that somebody else put there. The 8 CRDs stay on purpose, and labels of NFD may stay on nodes.
 - **If the first installation never succeeded,** for example because an admission policy refuses it, removing the extension leaves behind what was already created. Delete the namespace `gpu-operator` and the objects whose annotation `resources.gardener.cloud/origin` ends in `/extension-gpu-nvidia` by hand.
 - **An update of the operator restarts the toolkit and the device plugin** on all GPU nodes when the shoot is reconciled next. The driver itself stays until a node is replaced, so a fix in the driver needs new nodes.
@@ -137,7 +138,7 @@ The status doesn't show everything. It misses:
 The release workflow signs the image and the chart. These commands check the chart that `extension.yaml` installs, so run them where you have [downloaded that file](#register-the-extension) and before you apply it. You need [cosign](https://github.com/sigstore/cosign) 3 and the [GitHub CLI](https://cli.github.com). `gh` needs a login (`gh auth login`). If it can't read the image or the chart, log in to `ghcr.io`, too. Set `version` to the release that the file comes from:
 
 ```sh
-version=v0.1.0
+version=v0.2.0
 repo=opendefensecloud/gardener-extension-gpu-nvidia
 identity="https://github.com/$repo/.github/workflows/release.yaml@refs/tags/$version"
 chart="$(sed -n 's/^ *ref: //p' extension.yaml)"
@@ -238,8 +239,9 @@ Releases depend on these settings of the repo:
 For each release:
 
 1. Check the texts that depend on it. `hack/release/main_test.go` and `charts/gardener-extension-gpu-nvidia/chart_test.go` test some of them, too:
-   - the warning about real GPUs and Gardener landscapes, both in this README and in [hack/release/notes.md](hack/release/notes.md)
+   - the warning about what has run with real GPUs, both in this README and in [hack/release/notes.md](hack/release/notes.md)
    - the version in the commands of this README and in [example/extension.yaml](example/extension.yaml)
+   - the titles of the pull requests since the last release, because GitHub lists them in the release notes
 2. Push a tag on `main`, for example `v0.1.0`, or `v0.1.0-rc.1` for a pre-release. [release.yaml](.github/workflows/release.yaml) does the rest. If it fails after it has pushed an image or a chart, or if the fix needs a new commit, use a new tag.
 3. Raise the `-dev` version in `VERSION`, and in `Chart.yaml` and `values.yaml` of the chart.
 
