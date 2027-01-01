@@ -17,7 +17,7 @@ metadata:
     # Without this, that webhook sets its own number of replicas.
     high-availability-config.resources.gardener.cloud/replicas: {{ .Values.replicaCount | quote }}
     # Otherwise, pods that don't get ready make the seed unhealthy, and then gardenlet doesn't reconcile or delete any
-    # shoot on it. With this, an outage only affects the shoots that use the extension, but Gardener doesn't show it.
+    # shoot on it. With this, an outage only affects the shoots that use the extension, and only shows in their conditions.
     resources.gardener.cloud/skip-health-check: "true"
 spec:
   revisionHistoryLimit: 2

@@ -7,6 +7,7 @@ package integration_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"time"
@@ -46,8 +47,8 @@ var _ = Describe("An outage of the extension", func() {
 		skip      = `resources.gardener.cloud/skip-health-check: "true"`
 	)
 
-	// gardenlet and the health check of the seed read these three conditions. If one of them is bad for long enough,
-	// gardenlet reconciles no shoot on this seed any more.
+	// gardenlet and the health check of the seed read these three conditions. While one of them is bad, gardenlet reconciles
+	// no shoot on this seed.
 	It("doesn't make the seed unhealthy", func(ctx SpecContext) {
 		restConfig := startAPIServer()
 		c, err := client.New(restConfig, client.Options{Scheme: resourcemanagerclient.CombinedScheme})
@@ -77,7 +78,8 @@ var _ = Describe("An outage of the extension", func() {
 		// Without this, the test wouldn't show that it is the annotation that makes the difference.
 		install(strings.ReplaceAll(chart, skip, ""))
 		Eventually(ctx, check(health.CheckManagedResourceApplied)).Should(Succeed())
-		Eventually(ctx, check(health.CheckManagedResourceHealthy)).Should(MatchError(ContainSubstring("gardener-extension-gpu-nvidia")))
+		Eventually(ctx, check(health.CheckManagedResourceHealthy)).Should(MatchError(ContainSubstring("/gardener-extension-gpu-nvidia\" is unhealthy")))
+		Eventually(ctx, check(health.CheckManagedResourceProgressing)).Should(MatchError(ContainSubstring("is True")))
 
 		install(chart)
 		for _, condition := range []func(*resourcesv1alpha1.ManagedResource) error{
@@ -85,7 +87,9 @@ var _ = Describe("An outage of the extension", func() {
 		} {
 			Eventually(ctx, check(condition)).Should(Succeed())
 		}
-		Consistently(ctx, check(health.CheckManagedResource)).WithTimeout(5 * time.Second).Should(Succeed())
+		Consistently(ctx, check(func(managedResource *resourcesv1alpha1.ManagedResource) error {
+			return errors.Join(health.CheckManagedResource(managedResource), health.CheckManagedResourceProgressing(managedResource))
+		})).WithTimeout(5 * time.Second).Should(Succeed())
 
 		deployment := &appsv1.Deployment{}
 		Expect(c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: "gardener-extension-gpu-nvidia"}, deployment)).To(Succeed())
