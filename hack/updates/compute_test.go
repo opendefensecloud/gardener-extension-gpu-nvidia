@@ -571,6 +571,12 @@ replace (
 			Expect(files).To(BeEmpty())
 		})
 
+		It("has a readable title for a name with several words", func(ctx SpecContext) {
+			w.bodies["/raw/kubernetes-sigs/controller-tools/HEAD/envtest-releases.yaml"] = fmt.Sprintf("releases: {v1.%d.99: {}}", minor)
+			result, _ := w.compute(ctx, "tools")
+			Expect(result.Title).To(Equal(fmt.Sprintf("chore: update Kubernetes in the integration tests to 1.%d.99", minor)))
+		})
+
 		It("takes one and names it", func(ctx SpecContext) {
 			current := tool("HELM_VERSION")
 			w.bodies["/api/repos/helm/helm/releases"] = releasesJSON(
@@ -580,7 +586,7 @@ replace (
 
 			result, files := w.compute(ctx, "tools")
 			Expect(result.Versions).To(Equal("Helm " + bump(current, 1)))
-			Expect(result.Title).To(Equal("chore: update Helm " + bump(current, 1)))
+			Expect(result.Title).To(Equal("chore: update Helm to " + bump(current, 1)))
 			Expect(files).To(Equal(map[string]string{
 				toolsFile: strings.Replace(before, "HELM_VERSION="+current, "HELM_VERSION="+bump(current, 1), 1),
 			}))
