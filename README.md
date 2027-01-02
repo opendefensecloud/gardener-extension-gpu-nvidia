@@ -176,7 +176,7 @@ The integration tests start a Kubernetes API server, and the tests on [kind](htt
 
 ### Take new versions
 
-Every night, the workflow [Daily update](.github/workflows/updates.yaml) looks for new versions. It opens a pull request for each kind, and says in it what to check before the merge. It waits until a version is two days old, except for Go, kubectl and the test API server, because their sources name no date. For `govulncheck`, it counts from the commit.
+Once a day, the workflow [Daily update](.github/workflows/updates.yaml) looks for new versions. Its schedule says 03:43 UTC, but GitHub can start it many hours later. It opens a pull request for each kind, and says in it what to check before the merge. It waits until a version is two days old, except for Go, kubectl and the test API server, because their sources name no date. For `govulncheck`, it counts from the commit.
 
 | Branch | What is new |
 |---|---|

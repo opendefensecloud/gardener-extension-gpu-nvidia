@@ -1,6 +1,6 @@
 # Design: the daily update
 
-Status: written on 2027-01-01. The maintainer asked for it ("create merge requests when new Gardener dependencies, NVIDIA drivers and so on are available") but hasn't reviewed this design. Points marked *(author's call)* were not discussed and are open to correction.
+Status: approved by the maintainer on 2027-01-02. Points marked *(author's call)* were not discussed before they were built. The maintainer looked at them afterwards and kept them.
 
 ## Intent
 
@@ -47,7 +47,7 @@ The extension pins the GPU Operator, the driver images, Gardener and its tools. 
 - **Go modules:** every direct dependency of ours is also one of Gardener's, so they only move together with Gardener. For vulnerabilities, Dependabot's security updates are on, and the daily scan reports what it finds.
 - **Only final releases count, and only after two days** *(author's call)*. Broken releases are often replaced within a day. Sources without a date are exempt: Go, kubectl and the test API server. For the vulnerability check, only the date of the commit is known, which can be older than the release. GitHub Actions wait 7 days, because they run in the release with write access, and a stolen one is usually found within days.
 - **Never downwards.** A version that disappears upstream changes nothing here.
-- **Tools stay on their major version.** A new one is reported. If one source of a tool fails, no tool is updated that night. Otherwise, a pull request that somebody has closed would come back with fewer tools.
+- **Tools stay on their major version.** A new one is reported. If one source of a tool fails, no tool is updated in that run. Otherwise, a pull request that somebody has closed would come back with fewer tools.
 - **Another digest for the same version is no update.** The daily scan reports it for driver images, because it can also mean that somebody has replaced them. An open pull request gets the new digest, though, and then CI needs another approval. This mostly happens with the image of Go, which Docker builds again from time to time.
 - **The driver stays on its branch.** 580 was chosen because of its long support. Some releases of the installer leave a branch out, so the update takes the newest one that has ours. When the installer offers a newer long-term branch, the update reports it and a person decides.
 - **Another major version of Garden Linux** is reported as well, because it needs a change in `hack/osversions`.
@@ -73,6 +73,10 @@ Anybody can run the first step by hand. It then changes the working tree, which 
 - **A branch is ours if the workflow is the author of its last commit, and GitHub itself is the committer and has signed it.** The author alone isn't enough, because `git commit --amend` keeps it. Nobody else can make such a commit. So the command needs no memory, and a run can go on where another one has failed.
 - Only runs on `main` write anything.
 
+### When it runs
+
+The schedule says 03:43 UTC, but GitHub starts scheduled runs when it has room. In the first days of this repo, they came seven to eight hours late. That doesn't matter here, because no step depends on the time of day.
+
 ### CI
 
 GitHub creates the usual CI runs for a pull request of a workflow, but holds them until somebody with write access selects "Approve workflows to run". This applies again after each change of the branch. The text of the pull request says so.
@@ -88,6 +92,6 @@ One broken source doesn't stop the other updates. The workflow fails, and an iss
 
 ## Testing
 
-- The command runs against fake servers and a copy of the real files of this repo. So if somebody rewrites a text that the update must change, CI fails at once, and not some night later.
+- The command runs against fake servers and a copy of the real files of this repo. So if somebody rewrites a text that the update must change, CI fails at once, and not in some later run.
 - The step that writes runs against a fake GitHub that records every request.
 - Right after the merge, one run on GitHub with old versions on a test branch shows the whole way up to the pull request. This can't happen earlier, because GitHub only starts such a workflow if the default branch has it. The test branch needs its own version of the condition in the job `propose`, and its pull requests and `bot/*` branches must be deleted afterwards.
